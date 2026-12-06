@@ -1,11 +1,11 @@
 <script setup>
 /**
- * 计时主面板
- * - 顶部：专注 / 休息模式切换
- * - 中部：圆环倒计时（剩余比例）+ 状态文案
- * - 底部：开始 / 暂停 / 重置，以及专注时长 25 / 30 分钟切换
+ * 底部常驻计时条
+ * - 从左到右：专注 / 休息切换、剩余时间与状态、开始暂停、重置、时长选择
+ * - 高度固定为 78px，弱化视觉存在感，把主区域让给日志与专注氛围页
+ * - 顶部有一条 2px 的剩余进度线，替代原来的大圆环
  *
- * 组件保持“纯展示”，所有计时状态由 App.vue 传入，交互通过事件抛给父级。
+ * 组件保持纯展示：计时状态全部由 App.vue 传入，交互通过事件抛出。
  */
 import { computed } from 'vue'
 import { formatClock } from '../utils/date.js'
@@ -20,16 +20,7 @@ const props = defineProps({
 
 const emit = defineEmits(['toggle', 'reset', 'switch-mode', 'update:focusMinutes'])
 
-/* 圆环参数：viewBox 340，半径 160 */
-const RADIUS = 160
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS
-
-/** 剩余比例直接决定圆环缺口，剩余越少环越短 */
-const dashOffset = computed(() => CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, props.remainingRatio))))
-
 const clockText = computed(() => formatClock(props.remainingSeconds))
-
-const caption = computed(() => (props.mode === 'focus' ? 'FOCUS' : 'BREAK'))
 
 const statusText = computed(() => {
   if (props.status === 'running') return props.mode === 'focus' ? '专注中' : '休息中'
@@ -46,6 +37,9 @@ const mainLabel = computed(() => {
 
 /** 计时进行 / 暂停时锁定时长选择，避免误触重置当前进度 */
 const durationLocked = computed(() => props.status === 'running' || props.status === 'paused')
+
+/** 进度线宽度：剩余越少，线越短 */
+const progressWidth = computed(() => `${Math.min(100, Math.max(0, props.remainingRatio * 100))}%`)
 
 function toggle() {
   emit('toggle')
@@ -65,7 +59,10 @@ function changeMinutes(minutes) {
 </script>
 
 <template>
-  <section class="timer-panel">
+  <footer class="timer-bar">
+    <!-- 顶部剩余进度线，低调提示当前进度 -->
+    <span class="bar-progress" :style="{ width: progressWidth }" aria-hidden="true"></span>
+
     <!-- 模式切换 -->
     <div class="mode-tabs" role="tablist" aria-label="计时模式">
       <button
@@ -90,35 +87,20 @@ function changeMinutes(minutes) {
       </button>
     </div>
 
-    <!-- 圆环倒计时 -->
-    <div class="ring-wrap">
-      <svg class="ring" viewBox="0 0 340 340" aria-hidden="true">
-        <circle class="ring-track" cx="170" cy="170" :r="RADIUS" />
-        <circle
-          class="ring-progress"
-          cx="170"
-          cy="170"
-          :r="RADIUS"
-          :stroke-dasharray="CIRCUMFERENCE"
-          :stroke-dashoffset="dashOffset"
-        />
-      </svg>
-
-      <div class="ring-inner">
-        <span class="mode-caption">{{ caption }}</span>
-        <span class="time-text" aria-live="off">{{ clockText }}</span>
-        <span class="status-text">{{ statusText }}</span>
-      </div>
+    <!-- 剩余时间与状态 -->
+    <div class="time-cluster">
+      <span class="time-text" aria-live="off">{{ clockText }}</span>
+      <span class="status-text">{{ statusText }}</span>
     </div>
 
-    <!-- 操作按钮 -->
+    <!-- 开始 / 暂停 / 重置 -->
     <div class="controls">
       <button type="button" class="btn-main" @click="toggle">
-        <svg v-if="status === 'running'" width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+        <svg v-if="status === 'running'" width="12" height="12" viewBox="0 0 13 13" fill="none" aria-hidden="true">
           <rect x="2.6" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
           <rect x="7.8" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
         </svg>
-        <svg v-else width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+        <svg v-else width="12" height="12" viewBox="0 0 13 13" fill="none" aria-hidden="true">
           <path d="M3.6 2.3c0-.6.6-1 1.1-.7l6 3.6c.5.3.5 1 0 1.3l-6 3.6c-.5.3-1.1-.1-1.1-.7V2.3z" fill="currentColor" />
         </svg>
         <span>{{ mainLabel }}</span>
@@ -152,39 +134,51 @@ function changeMinutes(minutes) {
     <div v-else class="duration-row">
       <span class="duration-hint">休息 15 分钟 · 放松一下，看看远处</span>
     </div>
-  </section>
+  </footer>
 </template>
 
 <style scoped>
-.timer-panel {
-  flex: 1 1 auto;
-  min-width: 0;
+.timer-bar {
+  position: relative;
+  flex: 0 0 78px;
+  height: 78px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 20px;
-  padding: 8px 16px 26px;
+  gap: 16px;
+  padding: 0 24px;
   color: #fff;
+  background: rgba(0, 0, 0, 0.1);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-app-region: no-drag;
+}
+
+/* 顶部剩余进度线 */
+.bar-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 0 2px 2px 0;
+  background: rgba(255, 255, 255, 0.62);
+  transition: width 0.35s linear;
 }
 
 /* ------------------------------ 模式切换 ------------------------------ */
 .mode-tabs {
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  gap: 3px;
+  padding: 3px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  -webkit-app-region: no-drag;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .mode-tab {
-  padding: 8px 24px;
+  padding: 6px 16px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.82);
-  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  color: rgba(255, 255, 255, 0.8);
+  transition: background 0.18s ease, color 0.18s ease;
 }
 
 .mode-tab:hover {
@@ -192,104 +186,61 @@ function changeMinutes(minutes) {
 }
 
 .mode-tab.active {
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.95);
   color: var(--accent-ink);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 }
 
-/* ------------------------------ 圆环计时 ------------------------------ */
-.ring-wrap {
-  position: relative;
-  width: clamp(252px, 46vh, 332px);
-  aspect-ratio: 1 / 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-  overflow: visible;
-}
-
-.ring-track {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.2);
-  stroke-width: 5;
-}
-
-.ring-progress {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.95);
-  stroke-width: 5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.35s linear;
-}
-
-.ring-inner {
-  position: relative;
+/* ------------------------------ 时间与状态 ------------------------------ */
+.time-cluster {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.mode-caption {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.34em;
-  opacity: 0.62;
-  /* 让字距在居中时视觉平衡 */
-  text-indent: 0.34em;
+  gap: 1px;
+  min-width: 96px;
 }
 
 .time-text {
-  font-size: clamp(62px, 11.6vh, 86px);
-  font-weight: 200;
-  line-height: 1;
-  letter-spacing: -0.025em;
+  font-size: 34px;
+  font-weight: 300;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
 
 .status-text {
-  min-height: 18px;
-  font-size: 12.5px;
+  font-size: 10.5px;
   letter-spacing: 0.08em;
-  opacity: 0.72;
+  opacity: 0.66;
 }
 
 /* ------------------------------ 操作按钮 ------------------------------ */
 .controls {
   display: flex;
   align-items: center;
-  gap: 12px;
-  -webkit-app-region: no-drag;
+  gap: 9px;
 }
 
 .btn-main {
-  min-width: 158px;
-  height: 48px;
+  min-width: 112px;
+  height: 40px;
+  padding: 0 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   border-radius: 999px;
   background: #fff;
   color: var(--accent-ink);
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 600;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
   transition: transform 0.12s ease, box-shadow 0.2s ease;
 }
 
 .btn-main:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
 }
 
 .btn-main:active {
@@ -297,12 +248,11 @@ function changeMinutes(minutes) {
 }
 
 .btn-reset {
-  height: 48px;
-  padding: 0 20px;
+  height: 40px;
+  padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  color: #fff;
-  font-size: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  font-size: 12.5px;
   letter-spacing: 0.04em;
   transition: background 0.18s ease;
 }
@@ -316,10 +266,10 @@ function changeMinutes(minutes) {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 30px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.74);
-  -webkit-app-region: no-drag;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
 }
 
 .duration-label {
@@ -339,10 +289,10 @@ function changeMinutes(minutes) {
 }
 
 .segmented button {
-  padding: 5px 13px;
+  padding: 5px 12px;
   border-radius: 999px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.8);
   transition: background 0.18s ease, color 0.18s ease;
 }
 

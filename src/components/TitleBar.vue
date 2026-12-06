@@ -44,7 +44,7 @@ function handleDoubleClick() {
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-name">番茄钟</span>
-      <span class="brand-version">v0.1</span>
+      <span class="brand-version">v0.1.1</span>
     </div>
 
     <div class="window-actions" @dblclick.stop>

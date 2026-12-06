@@ -14,24 +14,47 @@ function createEmptySummary(date) {
 
 /**
  * 番茄记录组合式函数
- * 数据来源：preload 暴露的 window.tomato.records（主进程负责落盘）
- * 这里只做状态缓存与刷新，所有读写都经过 IPC，渲染进程不直接接触文件系统。
+ *
+ * 设计：
+ * - days：全部历史日期的汇总（来自 index.json），供日历着色使用，不做 7 天截断；
+ * - selectedDate / selectedDay：当前选中的日期与当天明细，切换日期时按需读取单个日文件；
+ * - 所有读写都通过 preload 暴露的 IPC 完成，渲染进程不直接接触文件系统。
  */
 export function useRecords() {
   const hasDesktopApi = Boolean(window.tomato?.records)
 
-  const dateKey = ref(todayKey())
-  const day = ref({ date: dateKey.value, records: [] })
-  const summary = ref(createEmptySummary(dateKey.value))
+  const today = ref(todayKey())
+  const selectedDate = ref(today.value)
+  const selectedDay = ref({ date: selectedDate.value, records: [] })
+  const summary = ref(createEmptySummary(today.value))
   const days = ref([])
   const loading = ref(false)
   const error = ref('')
 
-  /** 今日记录列表（按完成时间升序，由主进程保证顺序） */
-  const dayRecords = computed(() => day.value.records || [])
+  // 防止快速切换日期时，旧请求晚返回覆盖新日期的数据
+  let dayRequestId = 0
 
-  /** 从主进程重新读取今日记录、汇总与历史天数 */
-  async function refresh() {
+  /** 当天明细（按结束时间升序，由主进程保证顺序） */
+  const selectedRecords = computed(() => selectedDay.value.records || [])
+
+  /** 当天累计专注分钟数 */
+  const selectedMinutes = computed(() =>
+    selectedRecords.value.reduce((sum, item) => sum + (Number(item.durationMinutes) || 0), 0)
+  )
+
+  /** 读取某一天明细；只有仍处于选中状态才写入状态 */
+  async function loadDay(date) {
+    const api = window.tomato?.records
+    if (!api) return
+    const requestId = (dayRequestId += 1)
+    const data = await api.getDay(date)
+    if (requestId === dayRequestId && selectedDate.value === date) {
+      selectedDay.value = data || { date, records: [] }
+    }
+  }
+
+  /** 全量刷新：汇总、日历索引、当前选中日明细 */
+  async function refreshAll() {
     if (!hasDesktopApi) {
       error.value = '记录功能仅在桌面应用中可用'
       return
@@ -40,17 +63,14 @@ export function useRecords() {
     loading.value = true
     error.value = ''
     try {
-      const currentKey = todayKey()
-      dateKey.value = currentKey
-      // 三个请求彼此独立，并行读取更快
-      const [dayData, summaryData, daysData] = await Promise.all([
-        window.tomato.records.getDay(currentKey),
-        window.tomato.records.getSummary(currentKey),
+      today.value = todayKey()
+      const [summaryData, daysData] = await Promise.all([
+        window.tomato.records.getSummary(today.value),
         window.tomato.records.listDays()
       ])
-      day.value = dayData || { date: currentKey, records: [] }
-      summary.value = summaryData || createEmptySummary(currentKey)
+      summary.value = summaryData || createEmptySummary(today.value)
       days.value = Array.isArray(daysData) ? daysData : []
+      await loadDay(selectedDate.value)
     } catch (err) {
       error.value = `读取记录失败：${err?.message || err}`
     } finally {
@@ -58,40 +78,62 @@ export function useRecords() {
     }
   }
 
-  /** 新增一条番茄记录 */
+  /** 切换选中日期并读取当天明细 */
+  async function selectDate(date) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return
+    selectedDate.value = date
+    if (!hasDesktopApi) return
+    try {
+      await loadDay(date)
+    } catch (err) {
+      error.value = `读取记录失败：${err?.message || err}`
+    }
+  }
+
+  /** 新增一条番茄记录，并自动把日历选中到该日期 */
   async function addRecord(payload) {
     const api = window.tomato?.records
     if (!api) throw new Error('记录功能不可用')
-    await api.add({ ...payload, date: payload.date || dateKey.value })
-    await refresh()
+
+    const date = payload.date || todayKey()
+    const result = await api.add({ ...payload, date })
+    selectedDate.value = date
+    await refreshAll()
+    return result.record
   }
 
-  /** 修改记录的事项与备注 */
-  async function updateRecord(id, patch) {
+  /** 修改记录的简介 / feat / Markdown 详情 */
+  async function updateRecord(id, patch, date = selectedDay.value.date) {
     const api = window.tomato?.records
     if (!api) throw new Error('记录功能不可用')
-    await api.update({ date: dateKey.value, id, patch })
-    await refresh()
+
+    const result = await api.update({ date, id, patch })
+    await refreshAll()
+    return result.record
   }
 
   /** 删除一条记录 */
-  async function removeRecord(id) {
+  async function removeRecord(id, date = selectedDay.value.date) {
     const api = window.tomato?.records
     if (!api) throw new Error('记录功能不可用')
-    await api.remove({ date: dateKey.value, id })
-    await refresh()
+
+    await api.remove({ date, id })
+    await refreshAll()
   }
 
   return {
     hasDesktopApi,
-    dateKey,
-    day,
-    dayRecords,
+    today,
+    selectedDate,
+    selectedDay,
+    selectedRecords,
+    selectedMinutes,
     summary,
     days,
     loading,
     error,
-    refresh,
+    refreshAll,
+    selectDate,
     addRecord,
     updateRecord,
     removeRecord

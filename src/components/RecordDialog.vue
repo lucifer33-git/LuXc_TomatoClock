@@ -1,53 +1,63 @@
 <script setup>
 /**
- * 番茄完成 / 编辑记录弹窗
- * - create 模式：专注结束时弹出，记录「完成了什么」与可选备注
- * - edit 模式：修改已有记录的事项与备注
+ * 番茄完成弹窗
+ * 一次专注结束后弹出，收集：
+ * - 简介（类似 commit message，卡片标题）
+ * - feat 列表（本次番茄内完成的事项，每行一条）
+ * - Markdown 详细记录（可选，稍后可在详情页继续编辑）
+ *
  * 支持 Enter 保存、Esc 关闭；中文输入法组合输入时不会误触发保存。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { formatTime } from '../utils/date.js'
+import { formatTimeRange } from '../utils/date.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
-  mode: { type: String, default: 'create' }, // create | edit
-  record: { type: Object, default: null },
+  // 本次专注的元信息：{ durationMinutes, startedAt, endedAt }
+  session: { type: Object, default: null },
   saving: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['save', 'cancel'])
 
-const task = ref('')
-const note = ref('')
-const taskInput = ref(null)
-
-const isEdit = computed(() => props.mode === 'edit')
-
-const title = computed(() => (isEdit.value ? '编辑这条记录' : '完成一个番茄钟'))
-const subtitle = computed(() =>
-  isEdit.value ? '修改事项或补充备注。' : '花 10 秒钟，记下这段时间做了什么。'
-)
+const summary = ref('')
+const featsText = ref('')
+const detailMarkdown = ref('')
+const summaryInput = ref(null)
 
 const metaText = computed(() => {
-  if (!props.record) return ''
-  return `${props.record.focusMinutes} 分钟 · ${formatTime(props.record.completedAt)} 完成`
+  if (!props.session) return ''
+  return `${props.session.durationMinutes} 分钟 · ${formatTimeRange(
+    props.session.startedAt,
+    props.session.endedAt
+  )}`
 })
 
-/** 弹窗打开时同步表单内容并聚焦输入框 */
+/** 每次打开都清空表单并聚焦简介，保证记录只属于本次番茄 */
 watch(
   () => props.visible,
   async (visible) => {
     if (!visible) return
-    task.value = props.record?.task || ''
-    note.value = props.record?.note || ''
+    summary.value = ''
+    featsText.value = ''
+    detailMarkdown.value = ''
     await nextTick()
-    taskInput.value?.focus()
+    summaryInput.value?.focus()
   }
 )
 
 function submit() {
   if (props.saving) return
-  emit('save', { task: task.value.trim(), note: note.value.trim() })
+  const feats = featsText.value
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+
+  emit('save', {
+    summary: summary.value.trim(),
+    feats,
+    detailMarkdown: detailMarkdown.value
+  })
 }
 
 function cancel() {
@@ -55,14 +65,14 @@ function cancel() {
   emit('cancel')
 }
 
-/** Enter 保存；输入法组合状态（如中文拼音）下保持原样 */
+/** 简介输入框内按 Enter 直接保存；输入法组合状态保持原样 */
 function handleEnter(event) {
   if (event.isComposing) return
   event.preventDefault()
   submit()
 }
 
-/** Esc 关闭弹窗，跟随弹窗可见性注册，避免全局副作用 */
+/** Esc 关闭弹窗 */
 function handleKeydown(event) {
   if (!props.visible) return
   if (event.key === 'Escape') {
@@ -80,9 +90,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
     <div v-if="visible" class="dialog-mask" @mousedown.self="cancel">
       <form class="dialog-card" @submit.prevent="submit">
         <header class="dialog-head">
-          <p class="dialog-eyebrow">{{ isEdit ? 'EDIT RECORD' : 'POMODORO DONE' }}</p>
-          <h2 class="dialog-title">{{ title }}</h2>
-          <p class="dialog-sub">{{ subtitle }}</p>
+          <p class="dialog-eyebrow">POMODORO DONE</p>
+          <h2 class="dialog-title">完成一个番茄钟</h2>
+          <p class="dialog-sub">记下这次专注的成果，详细内容稍后可在详情页继续补充。</p>
         </header>
 
         <p v-if="metaText" class="meta">
@@ -91,34 +101,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
         </p>
 
         <label class="field">
-          <span class="field-label">完成事项</span>
+          <span class="field-label">简介</span>
           <input
-            ref="taskInput"
-            v-model="task"
+            ref="summaryInput"
+            v-model="summary"
             type="text"
             maxlength="200"
-            placeholder="例如：完成登录页联调"
+            placeholder="这次番茄完成了什么？例如：完成登录页联调"
             @keydown.enter="handleEnter"
           />
         </label>
 
         <label class="field">
-          <span class="field-label">备注 <em>可选</em></span>
+          <span class="field-label">Feat 列表 <em>每行一条</em></span>
           <textarea
-            v-model="note"
+            v-model="featsText"
             rows="3"
-            maxlength="1000"
-            placeholder="补充说明、心得，或需要跟进的事…"
+            maxlength="4000"
+            placeholder="接入鉴权接口&#10;补充错误提示&#10;修复回调竞态"
+            @keydown.ctrl.enter.prevent="submit"
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span class="field-label">详细记录 <em>支持 Markdown，可选</em></span>
+          <textarea
+            v-model="detailMarkdown"
+            class="markdown-field"
+            rows="4"
+            maxlength="20000"
+            placeholder="# 本次专注记录&#10;&#10;- 做了什么&#10;- 遇到什么问题&#10;- 下一步计划"
             @keydown.ctrl.enter.prevent="submit"
           ></textarea>
         </label>
 
         <footer class="dialog-actions">
-          <button type="button" class="btn-ghost" :disabled="saving" @click="cancel">
-            {{ isEdit ? '取消' : '不记录' }}
-          </button>
+          <button type="button" class="btn-ghost" :disabled="saving" @click="cancel">不记录</button>
           <button type="submit" class="btn-primary" :disabled="saving">
-            {{ saving ? '保存中…' : isEdit ? '保存修改' : '保存记录' }}
+            {{ saving ? '保存中…' : '保存记录' }}
           </button>
         </footer>
       </form>
@@ -130,22 +150,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 .dialog-mask {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 55;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 22px;
   background: rgba(38, 22, 18, 0.38);
   backdrop-filter: blur(3px);
 }
 
 .dialog-card {
-  width: 424px;
+  width: 480px;
   max-width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--panel-bg);
   color: var(--ink);
   border-radius: 20px;
-  padding: 26px 26px 22px;
+  padding: 24px 26px 20px;
   box-shadow: 0 32px 90px rgba(0, 0, 0, 0.34);
 }
 
@@ -174,7 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  margin-top: 14px;
+  margin-top: 12px;
   padding: 5px 11px;
   border-radius: 999px;
   background: var(--accent-soft);
@@ -193,7 +215,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
 .field {
   display: block;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 .field-label {
@@ -208,13 +230,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 .field-label em {
   font-style: normal;
   font-weight: 400;
-  opacity: 0.7;
+  opacity: 0.72;
 }
 
 .field input,
 .field textarea {
   width: 100%;
-  padding: 11px 13px;
+  padding: 10px 13px;
   border: 1px solid transparent;
   border-radius: 11px;
   background: var(--field-bg);
@@ -226,9 +248,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 }
 
 .field textarea {
-  min-height: 86px;
+  min-height: 74px;
   resize: vertical;
   max-height: 180px;
+}
+
+.field textarea.markdown-field {
+  min-height: 96px;
+  font-family: "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .field input::placeholder,
@@ -248,7 +277,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 22px;
+  margin-top: 18px;
 }
 
 .btn-ghost {

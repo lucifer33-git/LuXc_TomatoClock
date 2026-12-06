@@ -40,3 +40,28 @@ export function formatDateCn(dateKey) {
   if (Number.isNaN(date.getTime())) return dateKey
   return `${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAY_CN[date.getDay()]}`
 }
+
+/** 解析日期键为本地 Date；非法输入返回 null */
+export function parseDateKey(dateKey) {
+  const date = new Date(`${dateKey}T00:00:00`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** 格式化为「2026年12月6日 周日」 */
+export function formatFullDateCn(dateKey) {
+  const date = parseDateKey(dateKey)
+  if (!date) return dateKey
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAY_CN[date.getDay()]}`
+}
+
+/** 格式化为「12月6日」 */
+export function formatMonthDayCn(dateKey) {
+  const date = parseDateKey(dateKey)
+  if (!date) return dateKey
+  return `${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+/** 把开始 / 结束时间格式化为「10:50 – 11:15」 */
+export function formatTimeRange(startIso, endIso) {
+  return `${formatTime(startIso)} – ${formatTime(endIso)}`
+}

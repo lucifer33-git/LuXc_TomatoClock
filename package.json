@@ -1,8 +1,8 @@
 {
   "name": "luxc-tomato-clock",
   "productName": "番茄钟",
-  "version": "0.1.0",
-  "description": "极简番茄钟 v0.1：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息与按天本地日志。",
+  "version": "0.1.1",
+  "description": "极简番茄钟 v0.1.1：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息与按天本地日志。",
   "license": "MIT",
   "author": "LuXc",
   "private": false,
@@ -80,8 +80,10 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
+    "dompurify": "^3.5.1",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "marked": "^18.4.0",
     "vite": "^8.4.1",
     "vue": "^3.5.47"
   }
