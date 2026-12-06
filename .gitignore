@@ -1,0 +1,42 @@
+# 依赖
+node_modules/
+.pnpm-store/
+.yarn/
+
+# 构建产物
+dist/
+build/
+out/
+release/
+.vite/
+.turbo/
+.cache/
+*.asar
+
+# Electron / Tauri 产物
+src-tauri/target/
+target/
+*.msi
+*.dmg
+*.AppImage
+*.deb
+*.nsis
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

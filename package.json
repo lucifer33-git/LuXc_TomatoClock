@@ -1,0 +1,23 @@
+{
+  "name": "luxc-tomato-clock",
+  "version": "0.1.0",
+  "description": "极简番茄钟 v0.1：零依赖单文件应用，专注 30 分钟、休息 15 分钟，结束时全屏红/绿提示。",
+  "license": "MIT",
+  "author": "LuXc",
+  "private": false,
+  "keywords": [
+    "pomodoro",
+    "tomato-clock",
+    "timer",
+    "productivity",
+    "vanilla-js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucifer33-git/LuXc_TomatoClock.git"
+  },
+  "homepage": "https://github.com/lucifer33-git/LuXc_TomatoClock#readme",
+  "bugs": {
+    "url": "https://github.com/lucifer33-git/LuXc_TomatoClock/issues"
+  }
+}
