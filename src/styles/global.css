@@ -1,0 +1,75 @@
+/* ==========================================================================
+   全局样式：重置、字体、滚动条
+   整体视觉：纯色背景（专注珊瑚红 / 休息薄荷绿）+ 奶白色日志面板
+   ========================================================================== */
+
+:root {
+  --font-sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+  /* 日志面板与弹窗的浅色底，避免刺眼纯白 */
+  --panel-bg: #fffdf9;
+  --ink: #2c2724;
+  --ink-soft: #857a71;
+  --line: #efe8e1;
+  --field-bg: #f6f1eb;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: #e05b4f;
+  color: #fff;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: 2px;
+}
+
+input,
+textarea {
+  font-family: inherit;
+  /* 输入框内允许选中文本 */
+  user-select: text;
+}
+
+/* 细滚动条，仅在需要时出现 */
+::-webkit-scrollbar {
+  width: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(130, 112, 100, 0.22);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(130, 112, 100, 0.38);
+}

@@ -4,16 +4,17 @@
 
 ## 环境要求
 
-- 现代浏览器（Chrome / Edge / Firefox / Safari）
-- 无需 Node.js 或构建工具即可运行与调试
+- Node.js 18+ 与 npm
+- Windows 10 / 11（当前仅提供 Windows 安装包与免安装包）
 
 ## 开发流程
 
 1. Fork 本仓库并克隆到本地。
 2. 新建分支，分支名建议使用 `feat/xxx`、`fix/xxx` 等前缀。
-3. 直接修改 `index.html`，在浏览器中刷新验证效果。
-4. 提交前确认未将 `node_modules/`、构建产物或安装包加入暂存区。
-5. 提交 Pull Request，并说明改动内容与验证方式。
+3. 执行 `npm install`，再运行 `npm run dev` 启动 Vite + Electron 开发环境。
+4. 渲染层代码位于 `src/`，主进程代码位于 `electron/`，修改后热更新验证效果。
+5. 提交前确认未将 `node_modules/`、`dist/`、`release/` 等构建产物或安装包加入暂存区。
+6. 提交 Pull Request，并说明改动内容与验证方式。
 
 ## 提交信息
 

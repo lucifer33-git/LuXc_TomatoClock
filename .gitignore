@@ -22,6 +22,12 @@ target/
 *.deb
 *.nsis
 
+# 安装包 / 免安装包
+TomatoClock-Setup-*.exe
+TomatoClock-Portable-*.exe
+*.blockmap
+win-unpacked/
+
 # 日志
 *.log
 npm-debug.log*

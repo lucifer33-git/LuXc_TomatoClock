@@ -1,7 +1,8 @@
 {
   "name": "luxc-tomato-clock",
+  "productName": "番茄钟",
   "version": "0.1.0",
-  "description": "极简番茄钟 v0.1：零依赖单文件应用，专注 30 分钟、休息 15 分钟，结束时全屏红/绿提示。",
+  "description": "极简番茄钟 v0.1：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息与按天本地日志。",
   "license": "MIT",
   "author": "LuXc",
   "private": false,
@@ -10,7 +11,8 @@
     "tomato-clock",
     "timer",
     "productivity",
-    "vanilla-js"
+    "electron",
+    "vue3"
   ],
   "repository": {
     "type": "git",
@@ -19,5 +21,68 @@
   "homepage": "https://github.com/lucifer33-git/LuXc_TomatoClock#readme",
   "bugs": {
     "url": "https://github.com/lucifer33-git/LuXc_TomatoClock/issues"
+  },
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build:renderer": "vite build",
+    "build": "npm run build:renderer && electron-builder --publish never",
+    "build:dir": "npm run build:renderer && electron-builder --dir",
+    "preview": "npm run build:renderer && electron ."
+  },
+  "build": {
+    "appId": "com.luxc.tomatoclock",
+    "productName": "番茄钟",
+    "copyright": "Copyright © 2026 LuXc",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/renderer/**/*",
+      "resources/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "resources/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "TomatoClock-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "番茄钟",
+      "uninstallDisplayName": "番茄钟 ${version}",
+      "artifactName": "TomatoClock-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "TomatoClock-Portable-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "vite": "^8.4.1",
+    "vue": "^3.5.47"
   }
 }
