@@ -13,6 +13,10 @@ import SideNav from './components/SideNav.vue'
 import FocusStage from './components/FocusStage.vue'
 import TimerBar from './components/TimerBar.vue'
 import LogPanel from './components/LogPanel.vue'
+import PlanPanel from './components/PlanPanel.vue'
+import DataPanel from './components/DataPanel.vue'
+import ReviewPanel from './components/ReviewPanel.vue'
+import SettingsPanel from './components/SettingsPanel.vue'
 import RecordDialog from './components/RecordDialog.vue'
 import RecordDetail from './components/RecordDetail.vue'
 import { useTimer } from './composables/useTimer.js'
@@ -24,7 +28,7 @@ import { playChime } from './utils/sound.js'
 const mode = ref('focus') // focus | break
 const focusMinutes = ref(25) // 25 | 30
 
-/** 主区域视图：log 日志 | focus 专注氛围；默认展示日志 */
+/** 主区域视图：log 日志 | focus 专注氛围 | plan 每日计划 | data 数据面板 | review 复习 | settings 设置 */
 const activeView = ref('log')
 
 /** 当前模式对应的总秒数：休息固定 15 分钟 */
@@ -138,8 +142,14 @@ function changeFocusMinutes(minutes) {
 
 /** 左侧导航切换主区域视图 */
 function changeView(view) {
-  if (view !== 'focus' && view !== 'log') return
+  if (!['focus', 'plan', 'log', 'data', 'review', 'settings'].includes(view)) return
   activeView.value = view
+}
+
+/** 各页面的「未配置，去设置」统一跳转到设置页；顺带收起详情弹窗 */
+function openSettings() {
+  detail.value = { visible: false, record: null }
+  activeView.value = 'settings'
 }
 
 /* ------------------------------ 记录弹窗 ------------------------------ */
@@ -257,6 +267,35 @@ onBeforeUnmount(() => {
           @open-record="openDetail"
         />
 
+        <!-- 计划页：独立按天存储，切日期只读一个小文件 -->
+        <PlanPanel
+          v-show="activeView === 'plan'"
+          :focus-minutes="focusMinutes"
+          :today="today"
+          :active="activeView === 'plan'"
+          @open-settings="openSettings"
+        />
+
+        <!-- 数据面板：进入时重新拉取，记录新增后通过 days 变化自动刷新 -->
+        <DataPanel
+          v-show="activeView === 'data'"
+          :days="days"
+          :focus-minutes="focusMinutes"
+          :today="today"
+          :active="activeView === 'data'"
+          @open-settings="openSettings"
+        />
+
+        <!-- 复习页：每日抽题与错题本，进入时重新读取知识点 -->
+        <ReviewPanel
+          v-show="activeView === 'review'"
+          :active="activeView === 'review'"
+          @open-settings="openSettings"
+        />
+
+        <!-- 设置页：AI Key / Base URL / 模型，仅保存在用户数据目录 -->
+        <SettingsPanel v-show="activeView === 'settings'" :active="activeView === 'settings'" />
+
         <FocusStage
           v-if="activeView === 'focus'"
           :mode="mode"
@@ -295,6 +334,7 @@ onBeforeUnmount(() => {
       @close="closeDetail"
       @save="handleDetailSave"
       @remove="handleDetailDelete"
+      @open-settings="openSettings"
     />
   </div>
 </template>

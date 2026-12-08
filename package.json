@@ -1,8 +1,8 @@
 {
   "name": "luxc-tomato-clock",
   "productName": "番茄钟",
-  "version": "0.1.1",
-  "description": "极简番茄钟 v0.1.1：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息与按天本地日志。",
+  "version": "0.2.0",
+  "description": "番茄钟 v0.2.0：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息、每日计划、数据面板、AI 复盘与复习错题本。",
   "license": "MIT",
   "author": "LuXc",
   "private": false,
@@ -23,6 +23,9 @@
     "url": "https://github.com/lucifer33-git/LuXc_TomatoClock/issues"
   },
   "main": "electron/main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build:renderer": "vite build",
@@ -83,8 +86,17 @@
     "dompurify": "^3.5.1",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "katex": "^0.18.11",
     "marked": "^18.4.0",
+    "marked-katex-extension": "^5.1.13",
+    "markmap-lib": "^0.18.13",
+    "markmap-view": "^0.18.13",
+    "mermaid": "^12.4.1",
     "vite": "^8.4.1",
     "vue": "^3.5.47"
+  },
+  "overrides": {
+    "katex": "^0.18.11",
+    "tar": "^8.0.2"
   }
 }

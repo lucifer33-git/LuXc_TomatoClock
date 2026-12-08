@@ -8,6 +8,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MarkdownView from './MarkdownView.vue'
 import { formatFullDateCn, formatTimeRange } from '../utils/date.js'
+import {
+  handleImageDrop,
+  handleImagePaste,
+  insertMarkdown,
+  pickAndInsertImage
+} from '../utils/assets.js'
+import { getAiStatus, unwrapAi } from '../utils/ai.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -15,7 +22,11 @@ const props = defineProps({
   saving: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['close', 'save', 'remove'])
+const emit = defineEmits(['close', 'save', 'remove', 'open-settings'])
+
+function openSettings() {
+  emit('open-settings')
+}
 
 const editing = ref(false)
 const tab = ref('edit') // edit | preview
@@ -23,6 +34,53 @@ const formSummary = ref('')
 const formFeats = ref('')
 const formDetail = ref('')
 const summaryInput = ref(null)
+const detailEditor = ref(null)
+const assetError = ref('')
+let assetErrorTimer = null
+
+/* ------------------------------ AI 复盘 ------------------------------ */
+const aiStatus = ref(null)
+const aiAnalysis = ref(null)
+const aiLoading = ref(false)
+const aiError = ref('')
+let aiTicket = 0
+
+const FORMULA_SNIPPET = '$$\nE = mc^2\n$$'
+const FLOW_SNIPPET =
+  '```mermaid\nflowchart TD\n  A[开始] --> B{判断}\n  B -->|是| C[完成]\n  B -->|否| D[调整]\n```'
+const MINDMAP_SNIPPET = '```markmap\n# 中心主题\n## 分支一\n- 要点\n## 分支二\n- 要点\n```'
+
+function setAssetError(message) {
+  assetError.value = message
+  if (assetErrorTimer) clearTimeout(assetErrorTimer)
+  assetErrorTimer = setTimeout(() => {
+    assetError.value = ''
+  }, 4000)
+}
+
+function insertSnippet(snippet) {
+  insertMarkdown(detailEditor.value, snippet)
+}
+
+async function chooseImage() {
+  try {
+    await pickAndInsertImage(detailEditor.value)
+  } catch (error) {
+    setAssetError(error?.message || '图片插入失败')
+  }
+}
+
+async function onPasteImage(event) {
+  await handleImagePaste(event, detailEditor.value, setAssetError)
+}
+
+async function onDropImage(event) {
+  await handleImageDrop(event, detailEditor.value, setAssetError)
+}
+
+function onDragOver(event) {
+  if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault()
+}
 
 const dateLabel = computed(() => (props.record ? formatFullDateCn(props.record.date) : ''))
 const timeRange = computed(() =>
@@ -32,16 +90,90 @@ const duration = computed(() => props.record?.durationMinutes || 25)
 const summary = computed(() => props.record?.summary || '未填写简介')
 const feats = computed(() => props.record?.feats || [])
 
+/** 打开详情时读取已保存的复盘；没有则隐式触发一次 AI 生成 */
+async function loadAiAnalysis() {
+  const record = props.record
+  if (!props.visible || !record || !window.tomato?.ai) return
+
+  const ticket = (aiTicket += 1)
+  aiError.value = ''
+  aiAnalysis.value = null
+  aiLoading.value = false
+
+  try {
+    const status = await getAiStatus()
+    if (ticket !== aiTicket) return
+    aiStatus.value = status
+    if (!status.configured) return
+
+    const existing = unwrapAi(
+      await window.tomato.ai.getAnalysis({ date: record.date, id: record.id })
+    )
+    if (ticket !== aiTicket) return
+    if (existing) {
+      aiAnalysis.value = existing
+      return
+    }
+    if (!record.summary && !(record.feats || []).length) return
+    await generateAiAnalysis(ticket)
+  } catch (error) {
+    if (ticket === aiTicket) aiError.value = error?.message || '读取 AI 复盘失败'
+  }
+}
+
+async function generateAiAnalysis(ticket) {
+  const record = props.record
+  if (!record || !aiStatus.value?.configured) return
+  const currentTicket = ticket || (aiTicket += 1)
+  aiLoading.value = true
+  aiError.value = ''
+  try {
+    const result = unwrapAi(
+      await window.tomato.ai.analyzeRecord({ date: record.date, id: record.id })
+    )
+    if (currentTicket === aiTicket && props.record?.id === record.id) {
+      aiAnalysis.value = result
+    }
+  } catch (error) {
+    if (currentTicket === aiTicket) aiError.value = error?.message || 'AI 复盘失败'
+  } finally {
+    if (currentTicket === aiTicket) aiLoading.value = false
+  }
+}
+
+function regenerateAi() {
+  if (!props.record) return
+  const ticket = (aiTicket += 1)
+  aiAnalysis.value = null
+  aiError.value = ''
+  generateAiAnalysis(ticket)
+}
+
+/** 复盘结论对应的颜色 */
+function alignmentClass(value) {
+  if (value === '符合') return 'good'
+  if (value === '部分符合') return 'partial'
+  if (value === '偏离') return 'bad'
+  return 'none'
+}
+
 /** 打开详情或保存成功后，重置表单并回到阅读模式 */
 watch(
   () => [props.visible, props.record],
   ([visible]) => {
-    if (!visible || !props.record) return
+    if (!visible || !props.record) {
+      // 关闭时丢弃仍在进行的 AI 结果，避免重新打开旧记录时串数据
+      aiTicket += 1
+      aiLoading.value = false
+      return
+    }
     formSummary.value = props.record.summary || ''
     formFeats.value = (props.record.feats || []).join('\n')
     formDetail.value = props.record.detailMarkdown || ''
     editing.value = false
     tab.value = 'edit'
+    assetError.value = ''
+    loadAiAnalysis()
   },
   { immediate: true }
 )
@@ -103,7 +235,10 @@ function handleKeydown(event) {
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (assetErrorTimer) clearTimeout(assetErrorTimer)
+})
 </script>
 
 <template>
@@ -143,6 +278,54 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
               <MarkdownView v-if="record.detailMarkdown" :content="record.detailMarkdown" />
               <p v-else class="md-empty">还没有详细记录，点击「编辑详情」补充 Markdown。</p>
             </section>
+
+            <!-- 隐式 AI 复盘：打开详情自动读取或生成 -->
+            <section class="detail-section ai-review">
+              <div class="ai-review-head">
+                <h3 class="section-title">AI 复盘</h3>
+                <button
+                  v-if="aiStatus?.configured && (aiAnalysis || aiError)"
+                  type="button"
+                  class="ai-refresh"
+                  :disabled="aiLoading"
+                  @click="regenerateAi"
+                >
+                  {{ aiLoading ? '复盘中…' : '重新复盘' }}
+                </button>
+              </div>
+
+              <p v-if="aiLoading" class="ai-review-loading">AI 正在阅读这次番茄的简介与 feat…</p>
+              <p v-else-if="aiError" class="ai-review-error">{{ aiError }}</p>
+
+              <template v-else-if="aiAnalysis">
+                <div v-if="aiAnalysis.knowledge?.length" class="ai-knowledge">
+                  <span
+                    v-for="(point, index) in aiAnalysis.knowledge"
+                    :key="index"
+                    class="ai-knowledge-chip"
+                  >
+                    {{ point }}
+                  </span>
+                </div>
+                <p class="ai-alignment-line">
+                  <span class="ai-alignment" :class="alignmentClass(aiAnalysis.alignment)">
+                    {{ aiAnalysis.alignment }}
+                  </span>
+                  <span class="ai-alignment-reason">{{ aiAnalysis.reason }}</span>
+                </p>
+                <p v-if="aiAnalysis.comment" class="ai-comment">{{ aiAnalysis.comment }}</p>
+              </template>
+
+              <p v-else-if="!aiStatus?.configured" class="ai-review-muted">
+                <button type="button" class="ai-settings-btn" @click="openSettings">
+                  未配置，去设置
+                </button>
+                <span>配置后打开详情会自动生成复盘；时间投入、feat 与 Markdown 记录不受影响。</span>
+              </p>
+              <p v-else class="ai-review-muted">
+                这次番茄还没有简介或 feat，补充后会自动生成复盘。
+              </p>
+            </section>
           </template>
 
           <!-- 编辑模式 -->
@@ -175,14 +358,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
                 </div>
               </div>
 
-              <textarea
-                v-if="tab === 'edit'"
-                v-model="formDetail"
-                class="md-editor"
-                rows="10"
-                maxlength="20000"
-                placeholder="# 本次专注记录&#10;&#10;- 做了什么&#10;- 遇到什么问题&#10;- 下一步计划"
-              ></textarea>
+              <div v-if="tab === 'edit'" class="md-edit-wrap">
+                <div class="md-toolbar">
+                  <button type="button" @click="insertSnippet(FORMULA_SNIPPET)">插入公式</button>
+                  <button type="button" @click="insertSnippet(FLOW_SNIPPET)">流程图</button>
+                  <button type="button" @click="insertSnippet(MINDMAP_SNIPPET)">思维导图</button>
+                  <button type="button" @click="chooseImage">插入图片</button>
+                </div>
+                <textarea
+                  ref="detailEditor"
+                  v-model="formDetail"
+                  class="md-editor"
+                  rows="10"
+                  maxlength="20000"
+                  placeholder="# 本次专注记录&#10;&#10;- 做了什么&#10;- 遇到什么问题&#10;- 下一步计划"
+                  @paste="onPasteImage"
+                  @drop="onDropImage"
+                  @dragover="onDragOver"
+                ></textarea>
+                <p class="md-tip">
+                  支持 $公式$、mermaid 流程图、markmap 思维导图；图片可直接粘贴或拖入，单张不超过 10MB。
+                </p>
+                <p v-if="assetError" class="md-tip error">{{ assetError }}</p>
+              </div>
               <div v-else class="md-preview">
                 <MarkdownView v-if="formDetail.trim()" :content="formDetail" />
                 <p v-else class="md-empty">暂无内容</p>
@@ -493,6 +691,43 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   line-height: 1.75 !important;
 }
 
+.md-edit-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.md-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.md-toolbar button {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #f1ebe4;
+  color: var(--ink-soft);
+  font-size: 11px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.md-toolbar button:hover {
+  background: #e8dfd5;
+  color: var(--ink);
+}
+
+.md-tip {
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.md-tip.error {
+  color: #c0392b;
+}
+
 .md-preview {
   min-height: 320px;
   max-height: 480px;
@@ -501,6 +736,152 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   border: 1px solid var(--line);
   border-radius: 11px;
   background: #fff;
+}
+
+/* ------------------------------ AI 复盘 ------------------------------ */
+.ai-review {
+  padding: 14px 16px;
+  border: 1px solid #f0e2d8;
+  border-radius: 12px;
+  background: #fdf7f2;
+}
+
+.ai-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.ai-review-head .section-title {
+  margin-bottom: 0;
+}
+
+.ai-refresh {
+  padding: 3px 9px;
+  border-radius: 6px;
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+
+.ai-refresh:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.ai-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ai-review-loading {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.ai-review-error {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fdecea;
+  color: #b23a30;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.ai-review-muted {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.ai-settings-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: filter 0.15s ease;
+}
+
+.ai-settings-btn:hover {
+  filter: brightness(0.97);
+}
+
+.ai-knowledge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+
+.ai-knowledge-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #f0ddd1;
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.ai-alignment-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.ai-alignment {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.ai-alignment.good {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ai-alignment.partial {
+  background: #fbf0d9;
+  color: #9a6b1f;
+}
+
+.ai-alignment.bad {
+  background: #fdecea;
+  color: #b23a30;
+}
+
+.ai-alignment.none {
+  background: #f1ece7;
+  color: #9d9084;
+}
+
+.ai-alignment-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink-soft);
+}
+
+.ai-comment {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed #f0e2d8;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink);
 }
 
 /* ------------------------------ 底部操作 ------------------------------ */

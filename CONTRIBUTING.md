@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- Node.js 18+ 与 npm
+- Node.js 22.12+ 与 npm
 - Windows 10 / 11（当前仅提供 Windows 安装包与免安装包）
 
 ## 开发流程

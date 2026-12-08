@@ -10,6 +10,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatTimeRange } from '../utils/date.js'
+import { handleImageDrop, handleImagePaste } from '../utils/assets.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -24,6 +25,29 @@ const summary = ref('')
 const featsText = ref('')
 const detailMarkdown = ref('')
 const summaryInput = ref(null)
+const detailInput = ref(null)
+const assetError = ref('')
+let assetErrorTimer = null
+
+function setAssetError(message) {
+  assetError.value = message
+  if (assetErrorTimer) clearTimeout(assetErrorTimer)
+  assetErrorTimer = setTimeout(() => {
+    assetError.value = ''
+  }, 4000)
+}
+
+async function onPasteImage(event) {
+  await handleImagePaste(event, detailInput.value, setAssetError)
+}
+
+async function onDropImage(event) {
+  await handleImageDrop(event, detailInput.value, setAssetError)
+}
+
+function onDragOver(event) {
+  if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault()
+}
 
 const metaText = computed(() => {
   if (!props.session) return ''
@@ -41,6 +65,7 @@ watch(
     summary.value = ''
     featsText.value = ''
     detailMarkdown.value = ''
+    assetError.value = ''
     await nextTick()
     summaryInput.value?.focus()
   }
@@ -82,7 +107,10 @@ function handleKeydown(event) {
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (assetErrorTimer) clearTimeout(assetErrorTimer)
+})
 </script>
 
 <template>
@@ -126,13 +154,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
         <label class="field">
           <span class="field-label">详细记录 <em>支持 Markdown，可选</em></span>
           <textarea
+            ref="detailInput"
             v-model="detailMarkdown"
             class="markdown-field"
             rows="4"
             maxlength="20000"
             placeholder="# 本次专注记录&#10;&#10;- 做了什么&#10;- 遇到什么问题&#10;- 下一步计划"
             @keydown.ctrl.enter.prevent="submit"
+            @paste="onPasteImage"
+            @drop="onDropImage"
+            @dragover="onDragOver"
           ></textarea>
+          <span class="field-tip">支持公式与图表语法；图片可粘贴或拖入，单张不超过 10MB。</span>
+          <span v-if="assetError" class="field-tip error">{{ assetError }}</span>
         </label>
 
         <footer class="dialog-actions">
@@ -231,6 +265,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
   font-style: normal;
   font-weight: 400;
   opacity: 0.72;
+}
+
+.field-tip {
+  display: block;
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.field-tip.error {
+  color: #c0392b;
 }
 
 .field input,
