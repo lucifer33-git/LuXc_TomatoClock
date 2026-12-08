@@ -6,6 +6,9 @@
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
+// 版本号由 Vite 从 package.json 注入，避免标题栏写死版本
+const appVersion = __APP_VERSION__
+
 const isMaximized = ref(false)
 const hasDesktopApi = typeof window !== 'undefined' && Boolean(window.tomato?.window)
 let unsubscribe = null
@@ -44,7 +47,7 @@ function handleDoubleClick() {
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-name">番茄钟</span>
-      <span class="brand-version">v0.1.1</span>
+      <span class="brand-version">v{{ appVersion }}</span>
     </div>
 
     <div class="window-actions" @dblclick.stop>

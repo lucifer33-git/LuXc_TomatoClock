@@ -7,9 +7,10 @@
  *
  * 日志改为整块主区域后，日历与卡片都有了更宽裕的阅读空间。
  */
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import LogCalendar from './LogCalendar.vue'
 import PomodoroCard from './PomodoroCard.vue'
+import LongTermTimeline from './LongTermTimeline.vue'
 import { formatFullDateCn } from '../utils/date.js'
 
 const props = defineProps({
@@ -18,10 +19,40 @@ const props = defineProps({
   summary: { type: Object, required: true },
   records: { type: Array, default: () => [] },
   days: { type: Array, default: () => [] },
-  error: { type: String, default: '' }
+  error: { type: String, default: '' },
+  active: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['select-date', 'open-record'])
+
+/* ------------------------------ 长期计划时间线 ------------------------------ */
+const longTermPlans = ref([])
+const longTermLoading = ref(false)
+let longTermTicket = 0
+
+async function loadLongTerm() {
+  if (!window.tomato?.plans?.listLongTerm) return
+  const ticket = (longTermTicket += 1)
+  longTermLoading.value = true
+  try {
+    const list = await window.tomato.plans.listLongTerm()
+    if (ticket === longTermTicket) longTermPlans.value = Array.isArray(list) ? list : []
+  } catch {
+    // 时间线读取失败不影响日志主体，保持上一次数据即可
+  } finally {
+    if (ticket === longTermTicket) longTermLoading.value = false
+  }
+}
+
+onMounted(loadLongTerm)
+
+// 从计划页创建 / 编辑后切回日志页时刷新
+watch(
+  () => props.active,
+  (active) => {
+    if (active) loadLongTerm()
+  }
+)
 
 const selectedDateLabel = computed(() => formatFullDateCn(props.selectedDate))
 
@@ -60,6 +91,9 @@ function openRecord(record) {
         </p>
       </div>
     </header>
+
+    <!-- 长期计划时间线：没有计划时只显示一条轻量空状态 -->
+    <LongTermTimeline :plans="longTermPlans" :today="today" :loading="longTermLoading" />
 
     <div class="log-body">
       <!-- 左侧日历 -->

@@ -11,6 +11,7 @@ const path = require('node:path')
 const { fileURLToPath } = require('node:url')
 const { RecordStore } = require('./store.cjs')
 const { PlanStore } = require('./plans.cjs')
+const { LongTermPlanStore } = require('./long-term-plans.cjs')
 const { AssetStore } = require('./assets.cjs')
 const { AiService } = require('./ai.cjs')
 
@@ -28,6 +29,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null
 let store = null
 let planStore = null
+let longTermPlanStore = null
 let assets = null
 let ai = null
 
@@ -68,6 +70,10 @@ async function bootstrap() {
   // 计划单独放在 data/plans 下，与番茄记录解耦
   planStore = new PlanStore(path.join(app.getPath('userData'), 'data'))
   await planStore.init()
+
+  // 长期计划与每日计划分开存储：data/plans/long-term.json
+  longTermPlanStore = new LongTermPlanStore(path.join(app.getPath('userData'), 'data'))
+  await longTermPlanStore.init()
 
   assets = new AssetStore(path.join(app.getPath('userData'), 'data', 'assets'))
   await assets.init()
@@ -256,6 +262,11 @@ function registerIpcHandlers() {
   ipcMain.handle('plans:get-day', (_event, dateKey) => planStore.getDay(dateKey))
   ipcMain.handle('plans:get-days', (_event, dateKeys) => planStore.getDays(dateKeys))
   ipcMain.handle('plans:save-day', (_event, dateKey, items) => planStore.saveDay(dateKey, items))
+  ipcMain.handle('plans:list-long-term', () => longTermPlanStore.list())
+  ipcMain.handle('plans:save-long-term', (_event, payload) =>
+    longTermPlanStore.save(payload || {})
+  )
+  ipcMain.handle('plans:remove-long-term', (_event, id) => longTermPlanStore.remove(id))
 
   /* ------------------------------ 隐式 AI ------------------------------ */
   // 统一包一层：AI 错误以 { ok:false, error } 返回，避免渲染层出现 Electron 前缀或未捕获异常

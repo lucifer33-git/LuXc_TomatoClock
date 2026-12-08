@@ -1,6 +1,6 @@
 # LuXc_TomatoClock
 
-番茄钟 v0.2.0（Windows 桌面版）—— 基于 **Electron + Vue 3 + Vite** 构建。专注 25 / 30 分钟、休息 15 分钟，专注结束自动记录本轮完成的事项与备注，并支持每日计划、数据面板、AI 复盘、复习与错题本，数据全部保存在本地。
+番茄钟 v0.2.1（Windows 桌面版）—— 基于 **Electron + Vue 3 + Vite** 构建。专注 25 / 30 分钟、休息 15 分钟，专注结束自动记录本轮完成的事项与备注，并支持每日与长期计划、数据面板、AI 复盘、复习与错题本，数据全部保存在本地。
 
 > 仓库根目录原有的 `index.html` 是早期单文件 Web 版，保留作为参考；桌面版源码位于 `src/` 与 `electron/`。
 
@@ -16,8 +16,9 @@
 - **Markdown 详情**：右侧抽屉中全宽渲染 Markdown（标题、列表、代码块、表格等），支持「编写 / 预览」切换并保存回本地；额外支持公式、图片与只读图表
 - **多模态内容**：`$...$` / `$$...$$` 公式（KaTeX）、粘贴 / 拖拽 / 选择本地图片（单张 ≤ 10MB）、`mermaid` 流程图与 `markmap` 思维导图
 - **每日计划**：按天添加 / 编辑 / 删除时间段，支持上下调整顺序；预计番茄数按当前 25 / 30 分钟档位自动估算，也可手动修改；今天只做「已过 / 进行中 / 待开始」的轻量提示
-- **数据面板**：按天 / 按周对比计划时长、预计番茄、实际专注、完成番茄与完成率，并逐段展示计划几个 / 实际几个；最近 7 / 30 天趋势用手写 SVG 柱状图呈现，可切换完成率与专注时长
-- **AI 计划解析**：在计划页用一段自然语言描述当天安排，AI 先给出时间段预览，确认后才替换当天计划；解析失败不会写入脏数据
+- **长期计划**：与每日计划双层切换；记录标题、开始 / 结束日期、目标描述、阶段里程碑与状态（进行中 / 已完成 / 已放弃），里程碑可勾选完成；AI 未配置时也能纯手动创建和编辑
+- **数据面板**：按天 / 按周对比计划时长、预计番茄、实际专注、完成番茄与完成率，并逐段展示计划几个 / 实际几个；最近 7 / 30 天趋势用手写 SVG 柱状图呈现，可切换完成率与专注时长；同时展示长期计划里程碑完成数 / 总数
+- **AI 计划解析**：在计划页用一段自然语言描述，AI 自动判断是当天安排还是跨天长期目标，先给出可编辑预览，允许手动改判类型，确认后才写入对应存储；解析失败不会写入脏数据
 - **AI 番茄复盘**：打开番茄详情时自动生成知识点归纳、与当天计划的相符度（符合 / 部分符合 / 偏离）与简短点评，结果单独持久化
 - **今日学习评估**：数据面板顶部汇总「今日学习是否有效」及依据，记录新增或修改后自动失效并重新生成
 - **复习页 + 错题本**：知识点来自番茄 feat 与未掌握错题，随机生成填空 / 判断；AI 不可用时用规则模板兜底；答错可一键加入错题本，错题支持手动录入、编辑、删除与标记已掌握
@@ -69,16 +70,16 @@ $env:OPENAI_MODEL = "gpt-4o-mini"
 
 | 文件 | 说明 |
 | --- | --- |
-| `TomatoClock-Setup-0.2.0.exe` | 安装版（NSIS），可选择安装目录，自动创建桌面 / 开始菜单快捷方式 |
-| `TomatoClock-Portable-0.2.0.exe` | 免安装版，双击直接运行，适合拷贝给他人 |
+| `TomatoClock-Setup-0.2.1.exe` | 安装版（NSIS），可选择安装目录，自动创建桌面 / 开始菜单快捷方式 |
+| `TomatoClock-Portable-0.2.1.exe` | 免安装版，双击直接运行，适合拷贝给他人 |
 | `win-unpacked/番茄钟.exe` | 解包后的主程序，便于本地调试 |
 
 当前构建**未配置代码签名**。首次运行时 Windows SmartScreen 可能提示“未知发布者”，点击「更多信息 → 仍要运行」即可。
 
 运行方式：
 
-- **安装版**：双击 `TomatoClock-Setup-0.2.0.exe`，按向导选择安装目录；安装完成后从桌面快捷方式或开始菜单启动「番茄钟」。
-- **免安装版**：双击 `TomatoClock-Portable-0.2.0.exe` 直接运行，适合放在 U 盘或直接分享给他人。
+- **安装版**：双击 `TomatoClock-Setup-0.2.1.exe`，按向导选择安装目录；安装完成后从桌面快捷方式或开始菜单启动「番茄钟」。
+- **免安装版**：双击 `TomatoClock-Portable-0.2.1.exe` 直接运行，适合放在 U 盘或直接分享给他人。
 - **源码运行**：见下方「本地开发」。
 
 ## 本地开发
@@ -113,7 +114,8 @@ npm run build:dir   # 只生成 release/win-unpacked，便于快速验证
     ├── records\
     │   └── 2026-12-06.json   # 当天的番茄明细（按天分文件）
     ├── plans\
-    │   └── 2026-12-06.json   # 当天的计划时间段（与 records 完全分离）
+    │   ├── 2026-12-06.json   # 当天的计划时间段（与 records 完全分离）
+    │   └── long-term.json    # 长期计划：目标、日期范围、里程碑与状态
     ├── ai\
     │   ├── analyses.json     # 每个番茄的 AI 复盘结果
     │   ├── summaries.json    # 每天的 AI 学习有效性汇总
@@ -136,6 +138,8 @@ npm run build:dir   # 只生成 release/win-unpacked，便于快速验证
 
 计划文件按天保存 `{ version, date, items }`，每段包含 `id`、`start` / `end`（`HH:mm`）、`title`（可空）与 `plannedPomodoros`（手动预计番茄数；`null` 表示按当前专注档位自动估算）。
 
+长期计划单独保存在 `plans/long-term.json`，结构为 `{ version, items }`，每条包含 `id`、`title`、`startDate` / `endDate`、`goal`、`milestones`（`date` + `description` + `done`）与 `status`；与按天计划文件互不影响，写入同样使用串行队列 + 临时文件重命名。
+
 - 每次新增 / 修改 / 删除记录都会同步更新索引，今日统计与日历着色无需逐天读取文件
 - 写入采用「临时文件 + 重命名」的原子方式，避免异常退出写坏数据
 - 当某天记录被全部删除时，对应的日文件会一并移除
@@ -143,6 +147,8 @@ npm run build:dir   # 只生成 release/win-unpacked，便于快速验证
 - **旧数据兼容**：读取时会自动归一化旧版字段（`task → summary`、`note → detailMarkdown`、`focusMinutes → durationMinutes`、`completedAt → endedAt`），缺失的 `id / startedAt / feats` 会兜底生成，不会报错
 - **索引自修复**：启动时扫描 `records/*.json`，自动补录 `index.json` 中缺失的日期，保证全部历史都可查
 - **计划独立存储**：`plans/YYYY-MM-DD.json` 与记录互不影响；某天没有安排时不生成文件，删除全部时间段后文件自动清理
+- **长期计划独立存储**：`plans/long-term.json` 与每日计划分开，旧版按天计划文件无需迁移；损坏的单条计划会被跳过，不影响其它计划读取
+- **长期计划时间线**：日志页顶部按日期绘制进行中与最近 30 天结束的计划条，标出里程碑和今天的位置；没有计划时只显示一条轻量空状态
 - **AI 数据独立存储**：复盘、今日汇总与错题本分别写入 `data/ai/` 下的独立文件，不修改、不污染 `records`；记录被修改或删除时，对应的复盘与当天汇总会失效
 - **实际番茄归属**：数据面板按番茄开始时间落在哪个计划时间段来统计，跨段番茄不会重复计数；未落在任何时间段的番茄只计入当天总量
 
@@ -155,6 +161,7 @@ npm run build:dir   # 只生成 release/win-unpacked，便于快速验证
 │   ├── preload.cjs       # 安全桥：向渲染层暴露白名单 API
 │   ├── store.cjs         # 本地日志存储：按天文件 + 索引 + 原子写入
 │   ├── plans.cjs         # 每日计划存储：按天独立文件 + 原子写入
+│   ├── long-term-plans.cjs # 长期计划存储：单文件、串行队列 + 原子写入
 │   ├── assets.cjs        # 图片资源：保存、读取、随记录删除清理
 │   └── ai.cjs            # 隐式 AI：配置解析、请求超时、复盘 / 评估 / 出题 / 错题本
 ├── src/
@@ -163,9 +170,10 @@ npm run build:dir   # 只生成 release/win-unpacked，便于快速验证
 │   ├── App.vue           # 根组件：状态编排
 │   ├── components/       # TitleBar / SideNav / TimerBar / FocusStage
 │   │                     # LogPanel / LogCalendar / PomodoroCard
-│   │                     # PlanPanel / DataPanel / ReviewPanel / SettingsPanel
+│   │                     # PlanPanel / LongTermPlanPanel / DataPanel
+│   │                     # LongTermTimeline / ReviewPanel / SettingsPanel
 │   │                     # RecordDialog / RecordDetail / MarkdownView
-│   ├── composables/      # useTimer / useRecords / usePlans
+│   ├── composables/      # useTimer / useRecords / usePlans / useLongTermPlans
 │   ├── utils/            # 日期格式化、结束提示音、图片插入、计划计算、AI 解包
 │   └── styles/           # 全局样式
 ├── scripts/

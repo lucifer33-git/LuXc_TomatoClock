@@ -6,7 +6,7 @@
  * - 每天数据独立保存在 data/plans/YYYY-MM-DD.json，不做模板与重复；
  * - 今天的时间段只做「已过 / 进行中 / 待开始」的轻量提示。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { formatFullDateCn, todayKey } from '../utils/date.js'
 import {
   formatMinutes,
@@ -18,6 +18,13 @@ import {
 } from '../utils/plans.js'
 import { usePlans } from '../composables/usePlans.js'
 import { aiConfigLabel, aiSourceLabel, getAiStatus, unwrapAi } from '../utils/ai.js'
+import {
+  LONG_TERM_STATUSES,
+  createMilestone,
+  normalizeLongTermDraft,
+  validateLongTermPlan
+} from '../utils/longTerm.js'
+import LongTermPlanPanel from './LongTermPlanPanel.vue'
 
 const props = defineProps({
   focusMinutes: { type: Number, default: 25 },
@@ -47,12 +54,25 @@ const {
   setEstimate
 } = usePlans()
 
+/* ------------------------------ 每日 / 长期分层 ------------------------------ */
+const layer = ref('daily') // daily | long-term
+const longTermPanel = ref(null)
+
+function switchLayer(next) {
+  if (!['daily', 'long-term'].includes(next) || layer.value === next) return
+  layer.value = next
+  if (next === 'long-term') nextTick(() => longTermPanel.value?.reload())
+}
+
 /* ------------------------------ AI 解析计划 ------------------------------ */
 const aiStatus = ref(null)
 const aiText = ref('')
 const aiDraft = ref(null)
 const aiParsing = ref(false)
+const aiSaving = ref(false)
 const aiError = ref('')
+const aiPreviewError = ref('')
+const aiTicket = ref(0)
 
 async function loadAiStatus() {
   try {
@@ -62,12 +82,29 @@ async function loadAiStatus() {
   }
 }
 
-/** 自然语言 → 结构化计划；只生成预览，不直接写盘 */
+/** 生成带前端 id 的每日草稿，便于预览列表使用 v-for */
+function buildDailyDraft(data) {
+  const stamp = Date.now().toString(36)
+  return {
+    date: data?.date || selectedDate.value,
+    note: data?.note || '',
+    items: (Array.isArray(data?.items) ? data.items : []).map((item, index) => ({
+      ...item,
+      id: `plan-ai-${stamp}-${index}-${Math.random().toString(36).slice(2, 6)}`
+    }))
+  }
+}
+
+/**
+ * 自然语言 → 每日 / 长期计划草稿。
+ * AI 会同时返回两种解释，只生成预览，不直接写盘。
+ */
 async function parsePlanWithAi() {
   aiError.value = ''
+  aiPreviewError.value = ''
   const text = aiText.value.trim()
   if (!text) {
-    aiError.value = '请先输入一段当天安排'
+    aiError.value = '请先输入当天安排或长期目标'
     return
   }
   if (!aiStatus.value?.configured) {
@@ -75,6 +112,7 @@ async function parsePlanWithAi() {
     return
   }
 
+  const ticket = (aiTicket.value += 1)
   aiParsing.value = true
   try {
     const data = unwrapAi(
@@ -84,37 +122,97 @@ async function parsePlanWithAi() {
         focusMinutes: props.focusMinutes
       })
     )
-    if (!Array.isArray(data?.items) || !data.items.length) {
-      throw new Error('AI 没有解析出有效时间段，请补充具体时间后重试')
-    }
+    if (ticket !== aiTicket.value) return
 
-    const stamp = Date.now().toString(36)
+    const daily = buildDailyDraft(data?.daily || data)
+    const longTerm = normalizeLongTermDraft(data?.longTerm, selectedDate.value)
+    // AI 判断为长期计划，但标题为空时用原话兜底，保证预览可继续编辑
+    if (!longTerm.title) longTerm.title = text.slice(0, 120)
+    if (!longTerm.goal) longTerm.goal = text
+
     aiDraft.value = {
-      date: data.date || selectedDate.value,
-      note: data.note || '',
-      items: data.items.map((item, index) => ({
-        ...item,
-        id: `plan-ai-${stamp}-${index}-${Math.random().toString(36).slice(2, 6)}`
-      }))
+      kind: data?.kind === 'long-term' ? 'long-term' : 'daily',
+      daily,
+      longTerm,
+      note: data?.note || ''
     }
   } catch (error) {
-    aiError.value = error?.message || 'AI 解析失败，请稍后重试'
+    if (ticket === aiTicket.value) aiError.value = error?.message || 'AI 解析失败，请稍后重试'
   } finally {
-    aiParsing.value = false
+    if (ticket === aiTicket.value) aiParsing.value = false
   }
 }
 
-/** 确认后整体替换当天计划 */
-async function confirmAiDraft() {
+function switchAiKind(kind) {
+  if (!aiDraft.value || !['daily', 'long-term'].includes(kind)) return
+  aiDraft.value.kind = kind
+  aiPreviewError.value = ''
+}
+
+function addAiMilestone() {
   if (!aiDraft.value) return
-  await replaceItems(aiDraft.value.items)
-  aiDraft.value = null
-  aiText.value = ''
+  aiDraft.value.longTerm.milestones.push(createMilestone(aiDraft.value.longTerm.startDate))
+}
+
+function removeAiMilestone(id) {
+  if (!aiDraft.value) return
+  aiDraft.value.longTerm.milestones = aiDraft.value.longTerm.milestones.filter(
+    (item) => item.id !== id
+  )
+}
+
+const aiPreviewHint = computed(() => {
+  if (!aiDraft.value) return ''
+  if (aiDraft.value.kind === 'daily') {
+    return aiDraft.value.daily.items.length
+      ? ''
+      : '没有解析出具体时间段，可以改判为长期计划，或取消后手动添加时间段。'
+  }
+  return validateLongTermPlan(aiDraft.value.longTerm)
+})
+
+const canConfirmAi = computed(() => {
+  if (!aiDraft.value) return false
+  if (aiDraft.value.kind === 'daily') return aiDraft.value.daily.items.length > 0
+  return !validateLongTermPlan(aiDraft.value.longTerm)
+})
+
+/** 确认后写入对应的存储：每日计划整体替换，长期计划新建一条 */
+async function confirmAiDraft() {
+  if (!aiDraft.value || !canConfirmAi.value || aiSaving.value) return
+  aiPreviewError.value = ''
+
+  if (aiDraft.value.kind === 'daily') {
+    // 转成普通对象再走 IPC，避免 Vue 响应式代理无法被结构化克隆
+    const items = aiDraft.value.daily.items.map((item) => ({ ...item }))
+    await replaceItems(items)
+    layer.value = 'daily'
+    aiDraft.value = null
+    aiText.value = ''
+    return
+  }
+
+  aiSaving.value = true
+  try {
+    // 同理：深拷贝去掉响应式代理，主进程才能正常接收
+    const payload = JSON.parse(JSON.stringify(aiDraft.value.longTerm))
+    await window.tomato.plans.saveLongTerm(payload)
+    aiDraft.value = null
+    aiText.value = ''
+    layer.value = 'long-term'
+    await nextTick()
+    await longTermPanel.value?.reload()
+  } catch (error) {
+    aiPreviewError.value = error?.message || '保存长期计划失败'
+  } finally {
+    aiSaving.value = false
+  }
 }
 
 function cancelAiDraft() {
   aiDraft.value = null
   aiError.value = ''
+  aiPreviewError.value = ''
 }
 
 /* ------------------------------ 日期切换 ------------------------------ */
@@ -250,8 +348,10 @@ watch(selectedDate, () => {
   editingId.value = ''
   formError.value = ''
   editError.value = ''
+  aiTicket.value += 1
   aiDraft.value = null
   aiError.value = ''
+  aiPreviewError.value = ''
 })
 
 onMounted(() => {
@@ -263,7 +363,9 @@ onMounted(() => {
 watch(
   () => props.active,
   (active) => {
-    if (active) loadAiStatus()
+    if (!active) return
+    loadAiStatus()
+    if (layer.value === 'long-term') longTermPanel.value?.reload()
   }
 )
 </script>
@@ -272,38 +374,45 @@ watch(
   <section class="plan-panel">
     <header class="panel-head">
       <div class="head-text">
-        <p class="eyebrow">每日计划</p>
-        <h2 class="panel-title">{{ dateLabel }}</h2>
+        <p class="eyebrow">计划</p>
+        <h2 class="panel-title">{{ layer === 'daily' ? dateLabel : '长期计划' }}</h2>
       </div>
 
-      <div class="date-nav">
-        <button type="button" class="nav-arrow" aria-label="前一天" @click="shiftDate(-1)">‹</button>
-        <input type="date" class="date-input" :value="selectedDate" @change="onDateInput" />
-        <button type="button" class="nav-arrow" aria-label="后一天" @click="shiftDate(1)">›</button>
-        <button
-          v-if="selectedDate !== today"
-          type="button"
-          class="today-jump"
-          @click="selectDate(today)"
-        >
-          回到今天
-        </button>
+      <div class="head-actions">
+        <div class="layer-switch" role="group" aria-label="计划层级">
+          <button
+            type="button"
+            :class="{ active: layer === 'daily' }"
+            @click="switchLayer('daily')"
+          >
+            每日计划
+          </button>
+          <button
+            type="button"
+            :class="{ active: layer === 'long-term' }"
+            @click="switchLayer('long-term')"
+          >
+            长期计划
+          </button>
+        </div>
+
+        <div v-if="layer === 'daily'" class="date-nav">
+          <button type="button" class="nav-arrow" aria-label="前一天" @click="shiftDate(-1)">‹</button>
+          <input type="date" class="date-input" :value="selectedDate" @change="onDateInput" />
+          <button type="button" class="nav-arrow" aria-label="后一天" @click="shiftDate(1)">›</button>
+          <button
+            v-if="selectedDate !== today"
+            type="button"
+            class="today-jump"
+            @click="selectDate(today)"
+          >
+            回到今天
+          </button>
+        </div>
       </div>
     </header>
 
     <div class="plan-body">
-      <div class="plan-summary">
-        <span class="summary-item"><strong>{{ items.length }}</strong> 段</span>
-        <span class="summary-dot" aria-hidden="true"></span>
-        <span class="summary-item">共 <strong>{{ formatMinutes(totalMinutes) }}</strong></span>
-        <span class="summary-dot" aria-hidden="true"></span>
-        <span class="summary-item">预计 <strong>{{ totalPomodoros }}</strong> 个番茄</span>
-        <span v-if="hasAutoEstimate" class="summary-hint">
-          按当前 {{ focusMinutes }} 分钟档位估算
-        </span>
-        <span v-if="saving" class="summary-saving">保存中…</span>
-      </div>
-
       <!-- AI 自然语言解析：先预览，确认后才写入 -->
       <section class="ai-plan">
         <div class="ai-plan-head">
@@ -321,11 +430,11 @@ watch(
           class="ai-textarea"
           rows="2"
           maxlength="2000"
-          placeholder="用一段话描述当天安排，例如：上午 9 点到 10 点写方案，10 点 10 分到 11 点联调接口，下午 2 点复习英语"
+          placeholder="描述当天安排或长期目标，例如：上午 9 点到 10 点写方案；或「两个月内学完计算机网络，每周完成两章，月底做完实验」"
         ></textarea>
 
         <div class="ai-plan-actions">
-          <span class="ai-hint">AI 先给出解析结果，确认后才会写入计划</span>
+          <span class="ai-hint">AI 会自动判断单日安排或跨天目标，确认后才会写入</span>
           <button
             type="button"
             class="btn-ai"
@@ -347,33 +456,139 @@ watch(
         <p v-if="aiError" class="form-error">{{ aiError }}</p>
       </section>
 
-      <!-- 解析结果预览 -->
+      <!-- 解析结果预览：可手动改判每日 / 长期 -->
       <section v-if="aiDraft" class="ai-preview">
         <header class="ai-preview-head">
           <div>
-            <p class="ai-preview-title">解析结果 · {{ aiDraft.date }}</p>
+            <p class="ai-preview-title">
+              解析结果 · {{ aiDraft.kind === 'long-term' ? '长期计划' : aiDraft.daily.date }}
+            </p>
             <p class="ai-preview-sub">
-              共 {{ aiDraft.items.length }} 段，确认后将替换当天现有计划
+              {{
+                aiDraft.kind === 'long-term'
+                  ? '确认后新建一条长期计划'
+                  : `共 ${aiDraft.daily.items.length} 段，确认后将替换当天现有计划`
+              }}
             </p>
           </div>
-          <span class="ai-preview-note">{{ aiDraft.note }}</span>
+          <div class="ai-kind-switch" role="group" aria-label="解析类型">
+            <button
+              type="button"
+              :class="{ active: aiDraft.kind === 'daily' }"
+              @click="switchAiKind('daily')"
+            >
+              每日计划
+            </button>
+            <button
+              type="button"
+              :class="{ active: aiDraft.kind === 'long-term' }"
+              @click="switchAiKind('long-term')"
+            >
+              长期计划
+            </button>
+          </div>
         </header>
 
-        <div class="ai-preview-list">
-          <div v-for="item in aiDraft.items" :key="item.id" class="ai-preview-row">
-            <span class="ai-preview-time">{{ item.start }} – {{ item.end }}</span>
-            <span class="ai-preview-name" :class="{ placeholder: !item.title }">
-              {{ item.title || '未命名时间段' }}
-            </span>
-            <span class="ai-preview-count">预计 {{ item.plannedPomodoros }} 个</span>
+        <!-- 每日计划预览 -->
+        <template v-if="aiDraft.kind === 'daily'">
+          <div v-if="aiDraft.daily.items.length" class="ai-preview-list">
+            <div v-for="item in aiDraft.daily.items" :key="item.id" class="ai-preview-row">
+              <span class="ai-preview-time">{{ item.start }} – {{ item.end }}</span>
+              <span class="ai-preview-name" :class="{ placeholder: !item.title }">
+                {{ item.title || '未命名时间段' }}
+              </span>
+              <span class="ai-preview-count">预计 {{ item.plannedPomodoros }} 个</span>
+            </div>
+          </div>
+          <p v-else class="ai-preview-empty">这段描述没有解析出具体时间段。</p>
+          <p v-if="aiDraft.daily.note" class="ai-preview-note">{{ aiDraft.daily.note }}</p>
+        </template>
+
+        <!-- 长期计划预览 / 手动调整 -->
+        <div v-else class="ai-lt-grid">
+          <label class="ai-lt-field wide">
+            <span>标题</span>
+            <input v-model="aiDraft.longTerm.title" type="text" maxlength="120" />
+          </label>
+          <label class="ai-lt-field">
+            <span>开始日期</span>
+            <input v-model="aiDraft.longTerm.startDate" type="date" />
+          </label>
+          <label class="ai-lt-field">
+            <span>结束日期</span>
+            <input v-model="aiDraft.longTerm.endDate" type="date" />
+          </label>
+          <label class="ai-lt-field">
+            <span>状态</span>
+            <select v-model="aiDraft.longTerm.status">
+              <option v-for="status in LONG_TERM_STATUSES" :key="status" :value="status">
+                {{ status }}
+              </option>
+            </select>
+          </label>
+          <label class="ai-lt-field wide">
+            <span>目标描述</span>
+            <textarea v-model="aiDraft.longTerm.goal" rows="2" maxlength="2000"></textarea>
+          </label>
+
+          <div class="ai-lt-milestones wide">
+            <div class="ai-lt-milestones-head">
+              <span>阶段里程碑</span>
+              <button type="button" class="btn-text primary" @click="addAiMilestone">
+                + 添加
+              </button>
+            </div>
+            <div
+              v-for="milestone in aiDraft.longTerm.milestones"
+              :key="milestone.id"
+              class="ai-lt-milestone-row"
+            >
+              <input v-model="milestone.date" type="date" />
+              <input
+                v-model="milestone.description"
+                type="text"
+                maxlength="200"
+                placeholder="里程碑描述"
+              />
+              <button type="button" class="btn-text danger" @click="removeAiMilestone(milestone.id)">
+                删除
+              </button>
+            </div>
+            <p v-if="!aiDraft.longTerm.milestones.length" class="ai-preview-empty">
+              还没有阶段里程碑，可以添加后再确认。
+            </p>
           </div>
         </div>
 
+        <p v-if="aiPreviewHint" class="form-error">{{ aiPreviewHint }}</p>
+        <p v-if="aiPreviewError" class="form-error">{{ aiPreviewError }}</p>
+
         <footer class="ai-preview-actions">
           <button type="button" class="btn-text" @click="cancelAiDraft">取消</button>
-          <button type="button" class="btn-ai" @click="confirmAiDraft">确认写入</button>
+          <button
+            type="button"
+            class="btn-ai"
+            :disabled="!canConfirmAi || aiSaving"
+            @click="confirmAiDraft"
+          >
+            {{ aiSaving ? '保存中…' : '确认写入' }}
+          </button>
         </footer>
       </section>
+
+      <!-- 每日计划层 -->
+      <div v-show="layer === 'daily'" class="daily-layer">
+        <div class="plan-summary">
+          <span class="summary-item"><strong>{{ items.length }}</strong> 段</span>
+          <span class="summary-dot" aria-hidden="true"></span>
+          <span class="summary-item">共 <strong>{{ formatMinutes(totalMinutes) }}</strong></span>
+          <span class="summary-dot" aria-hidden="true"></span>
+          <span class="summary-item">预计 <strong>{{ totalPomodoros }}</strong> 个番茄</span>
+          <span v-if="hasAutoEstimate" class="summary-hint">
+            按当前 {{ focusMinutes }} 分钟档位估算
+          </span>
+          <span v-if="saving" class="summary-saving">保存中…</span>
+        </div>
 
       <form class="add-bar" @submit.prevent="submitAdd">
         <div class="time-fields">
@@ -494,6 +709,15 @@ watch(
           </template>
         </article>
       </div>
+      </div>
+
+      <!-- 长期计划层：纯手动创建 / 编辑，不依赖 AI -->
+      <LongTermPlanPanel
+        v-show="layer === 'long-term'"
+        ref="longTermPanel"
+        :today="today"
+        :active="active && layer === 'long-term'"
+      />
     </div>
   </section>
 </template>
@@ -535,6 +759,43 @@ watch(
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+.head-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.layer-switch,
+.ai-kind-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: #f2ece5;
+}
+
+.layer-switch button,
+.ai-kind-switch button {
+  padding: 4px 10px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.layer-switch button.active,
+.ai-kind-switch button.active {
+  background: #fff;
+  color: var(--accent-ink);
+  box-shadow: 0 1px 4px rgba(90, 55, 40, 0.1);
+}
+
+.daily-layer {
+  display: flex;
+  flex-direction: column;
 }
 
 .date-nav {
@@ -853,6 +1114,93 @@ watch(
   color: var(--accent-ink);
   font-size: 10px;
   font-weight: 600;
+}
+
+.ai-preview-empty {
+  padding: 8px 2px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #a89b90;
+}
+
+.ai-lt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 0 2px;
+}
+
+.ai-lt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-lt-field.wide {
+  grid-column: span 3;
+}
+
+.ai-lt-field > span {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.ai-lt-field input,
+.ai-lt-field select,
+.ai-lt-field textarea,
+.ai-lt-milestone-row input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.ai-lt-field textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.ai-lt-field input:focus,
+.ai-lt-field select:focus,
+.ai-lt-field textarea:focus,
+.ai-lt-milestone-row input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.ai-lt-milestones {
+  padding-top: 2px;
+}
+
+.ai-lt-milestones-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.ai-lt-milestone-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.ai-lt-milestone-row input[type="date"] {
+  flex: 0 0 130px;
+}
+
+.ai-lt-milestone-row input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 100px;
 }
 
 .ai-preview-actions {

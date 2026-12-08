@@ -263,6 +263,7 @@ onBeforeUnmount(() => {
           :records="selectedRecords"
           :days="days"
           :error="recordsError"
+          :active="activeView === 'log'"
           @select-date="handleSelectDate"
           @open-record="openDetail"
         />

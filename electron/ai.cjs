@@ -22,6 +22,7 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 const ALIGNMENTS = ['符合', '部分符合', '偏离', '无计划']
 const VERDICTS = ['有效', '部分有效', '效果有限']
 const MISTAKE_TYPES = ['fill', 'judge', 'short']
+const MAX_LONG_TERM_GOAL = 2000
 
 /** 只显示 key 的尾号；太短的 key 直接打码，避免设置页暴露完整内容 */
 function maskKeyTail(apiKey) {
@@ -117,6 +118,65 @@ function normalizePlanItems(rawItems, focusMinutes) {
     .filter(Boolean)
     .sort((a, b) => a.start.localeCompare(b.start))
     .slice(0, 30)
+}
+
+/** 是否是真实存在的日期键（排除 2026-02-31 这类非法日期） */
+function isValidDateKey(value) {
+  if (typeof value !== 'string' || !DATE_PATTERN.test(value)) return false
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return false
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}` === value
+}
+
+/** 日期加减天数，返回 YYYY-MM-DD */
+function addDays(dateKey, days) {
+  const date = new Date(`${dateKey}T00:00:00`)
+  date.setDate(date.getDate() + days)
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+/**
+ * 归一化 AI 返回的长期计划草稿。
+ * - 日期缺失或非法时用当天 / 60 天后兜底；
+ * - 里程碑必须有合法日期与描述，按日期升序；
+ * - 标题缺失时用用户原话截断，保证预览永远可编辑。
+ */
+function normalizeLongTerm(raw, date, fallbackText) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const fallback = cleanString(fallbackText, MAX_LONG_TERM_GOAL)
+
+  let startDate = cleanString(source.startDate, 10)
+  if (!isValidDateKey(startDate)) startDate = date
+
+  let endDate = cleanString(source.endDate, 10)
+  if (!isValidDateKey(endDate) || endDate < startDate) endDate = addDays(startDate, 60)
+
+  const milestones = (Array.isArray(source.milestones) ? source.milestones : [])
+    .map((item) => {
+      const milestoneDate = cleanString(item?.date, 10)
+      const description = cleanString(item?.description ?? item?.title, 200)
+      if (!isValidDateKey(milestoneDate) || !description) return null
+      return { date: milestoneDate, description, done: Boolean(item?.done) }
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 20)
+
+  return {
+    title: cleanString(source.title, 120) || cleanString(fallback, 60) || '未命名长期计划',
+    startDate,
+    endDate,
+    goal: cleanString(source.goal, MAX_LONG_TERM_GOAL) || fallback,
+    milestones,
+    status: '进行中',
+    note: cleanString(source.note, 200)
+  }
 }
 
 class AiService {
@@ -394,35 +454,61 @@ class AiService {
   /* ------------------------------ 计划解析 ------------------------------ */
 
   async parsePlan({ text, date, focusMinutes }) {
-    if (!DATE_PATTERN.test(String(date || ''))) {
+    if (!isValidDateKey(String(date || ''))) {
       throw new AiError('VALIDATION', '计划日期格式不正确')
     }
     const description = cleanString(text, 4000)
-    if (!description) throw new AiError('VALIDATION', '请先描述当天的时间安排')
+    if (!description) throw new AiError('VALIDATION', '请先描述当天安排或长期目标')
 
     const system = [
-      '你是番茄钟的每日计划解析器。把用户的一段自然语言安排解析成 JSON，只输出 JSON，不要解释。',
-      '输出格式：{"date":"YYYY-MM-DD","items":[{"start":"HH:mm","end":"HH:mm","title":"事项","plannedPomodoros":2}],"note":"可选说明"}',
-      `日期固定为 ${date}。`,
-      '时间使用 24 小时制，结束必须晚于开始；无法确定具体时间的时间段不要输出，不要编造。',
+      '你是番茄钟的计划解析器。先判断用户描述是「单日时间安排」还是「跨天长期目标」，再把两种解释都整理成 JSON。',
+      '只输出 JSON，不要解释。输出格式：',
+      '{"kind":"daily|long-term","daily":{"date":"YYYY-MM-DD","items":[{"start":"HH:mm","end":"HH:mm","title":"事项","plannedPomodoros":2}],"note":"可选说明"},"longTerm":{"title":"目标标题","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","goal":"目标描述","milestones":[{"date":"YYYY-MM-DD","description":"阶段里程碑"}],"note":"可选说明"}}',
+      `kind 的判断：出现今天 / 明天 / 上午几点到几点等单日时间点，用 daily；出现「两个月内 / 每周 / 月底 / 长期 / 学完 / 完成某个项目」等跨天目标，用 long-term。`,
+      `daily.date 固定为 ${date}。时间使用 24 小时制，结束必须晚于开始；无法确定具体时间的时间段不要输出，不要编造。`,
+      `longTerm 的日期使用 YYYY-MM-DD；用户没有明确结束日期时按描述合理估算，默认 ${addDays(date, 60)}。milestones 按日期升序，最多 20 个；没有明确阶段时可以返回空数组。`,
       `预计番茄数按每段时长除以 ${focusMinutes || 25} 分钟向上取整，最少 1，最多 24。`,
-      'title 可为空字符串，不超过 120 字；items 最多 30 条。'
+      '即使 kind 已经确定，也尽量同时给出 daily 和 longTerm 两种解释，方便用户手动改判；明显不适用的一类可以留空，但不要编造具体时间或日期。',
+      'title 不超过 120 字，goal 不超过 2000 字，里程碑描述不超过 200 字。'
     ].join('\n')
 
-    const raw = await this._chatJson([
-      { role: 'system', content: system },
-      { role: 'user', content: description }
-    ])
+    const raw = await this._chatJson(
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: description }
+      ],
+      { maxTokens: 1800 }
+    )
 
-    const items = normalizePlanItems(raw?.items, focusMinutes)
-    if (!items.length) {
-      throw new AiError(
-        'VALIDATION',
-        '未能从描述中解析出有效的时间段，请写清楚「几点到几点做什么」。'
-      )
+    const dailySource = raw?.daily && typeof raw.daily === 'object' ? raw.daily : raw
+    const dailyItems = normalizePlanItems(dailySource?.items, focusMinutes)
+    const daily = {
+      date,
+      items: dailyItems,
+      note: cleanString(dailySource?.note ?? raw?.note, 200)
+    }
+    const longTerm = normalizeLongTerm(raw?.longTerm, date, description)
+
+    const rawKind = String(raw?.kind || '').toLowerCase()
+    let kind = rawKind.includes('long') || rawKind.includes('长期') ? 'long-term' : 'daily'
+
+    // AI 可能把长期目标误判为 daily：如果每日时间段为空但长期部分有里程碑，自动纠正类型
+    if (kind === 'daily' && !dailyItems.length) {
+      const hasLongTermContent =
+        Array.isArray(raw?.longTerm?.milestones) && raw.longTerm.milestones.length > 0
+      if (hasLongTermContent) kind = 'long-term'
     }
 
-    return { date, items, note: cleanString(raw?.note, 200) }
+    // 每日部分为空时不在这里抛错，交给界面展示空预览并允许用户改判 / 手动补充
+    return {
+      kind,
+      daily,
+      longTerm,
+      // 兼容旧的每日计划字段，避免其它调用方读取不到
+      date,
+      items: daily.items,
+      note: daily.note
+    }
   }
 
   /* ------------------------------ 番茄复盘 ------------------------------ */

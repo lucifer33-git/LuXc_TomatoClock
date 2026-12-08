@@ -18,6 +18,7 @@ import {
   summarizeDay
 } from '../utils/plans.js'
 import { getAiStatus, unwrapAi } from '../utils/ai.js'
+import { longTermOverview } from '../utils/longTerm.js'
 
 const props = defineProps({
   days: { type: Array, default: () => [] },
@@ -120,6 +121,22 @@ function verdictClass(verdict) {
   return 'bad'
 }
 
+/* ------------------------------ 长期计划进度 ------------------------------ */
+const longTermPlans = ref([])
+
+async function loadLongTerm() {
+  if (!props.active || !window.tomato?.plans?.listLongTerm) return
+  try {
+    const list = await window.tomato.plans.listLongTerm()
+    longTermPlans.value = Array.isArray(list) ? list : []
+  } catch {
+    // 长期计划读取失败不影响 records / plans 的统计
+    longTermPlans.value = []
+  }
+}
+
+const longTermStats = computed(() => longTermOverview(longTermPlans.value))
+
 /* ------------------------------ 数据加载 ------------------------------ */
 const rangeDates = computed(() =>
   range.value === 'day' ? [anchor.value] : getWeekDates(anchor.value)
@@ -188,6 +205,7 @@ watch(
     recordMap.value = {}
     loadAll()
     loadAiSummary()
+    loadLongTerm()
   }
 )
 
@@ -209,6 +227,7 @@ onMounted(() => {
   if (props.active) {
     loadAll()
     loadAiSummary()
+    loadLongTerm()
   }
 })
 
@@ -505,6 +524,28 @@ function showAxisLabel(index) {
           </div>
           <p class="kpi-sub">
             {{ totals.rate === null ? '还没有计划' : '实际番茄 / 预计番茄' }}
+          </p>
+        </div>
+
+        <div class="kpi-card">
+          <p class="kpi-label">长期计划</p>
+          <p class="kpi-value accent">
+            {{ longTermStats.total ? `${longTermStats.done}/${longTermStats.total}` : '—' }}
+          </p>
+          <div class="rate-track" aria-hidden="true">
+            <span
+              class="rate-fill"
+              :style="{ width: `${longTermStats.percent}%` }"
+            ></span>
+          </div>
+          <p class="kpi-sub">
+            {{
+              longTermStats.total
+                ? `里程碑完成 · ${longTermStats.activeCount} 个进行中`
+                : longTermStats.totalCount
+                  ? '长期计划还没有里程碑'
+                  : '还没有长期计划'
+            }}
           </p>
         </div>
       </div>
@@ -1018,7 +1059,7 @@ function showAxisLabel(index) {
 .kpi-grid {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 
