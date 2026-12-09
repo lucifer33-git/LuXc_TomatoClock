@@ -12,6 +12,7 @@ import {
   LONG_TERM_STATUSES,
   createLongTermDraft,
   createMilestone,
+  formatGoalParagraphs,
   formatPlanRange,
   milestoneStats,
   normalizeLongTermDraft,
@@ -21,6 +22,8 @@ import { useLongTermPlans } from '../composables/useLongTermPlans.js'
 
 const props = defineProps({
   today: { type: String, required: true },
+  // 记录索引变化（例如刚完成一个番茄）时刷新实际投入
+  days: { type: Array, default: () => [] },
   active: { type: Boolean, default: false }
 })
 
@@ -102,6 +105,37 @@ function progressOf(plan) {
   return milestoneStats(plan)
 }
 
+/** 目标描述按句子 / 分号适度分段，避免整段密文字挤在一起 */
+function goalParagraphs(goal) {
+  return formatGoalParagraphs(goal)
+}
+
+/* ------------------------------ 实际番茄投入 ------------------------------ */
+const investment = ref({})
+
+async function loadInvestment() {
+  if (!window.tomato?.plans?.longTermInvestment) return
+  try {
+    const data = await window.tomato.plans.longTermInvestment()
+    investment.value = data && typeof data === 'object' ? data : {}
+  } catch {
+    // 投入统计失败不影响计划本身的展示与编辑
+    investment.value = {}
+  }
+}
+
+/** 整个计划累计的实际番茄数 */
+function planInvestCount(plan) {
+  const total = Number(investment.value?.[plan?.id]?.total)
+  return Number.isFinite(total) && total > 0 ? total : 0
+}
+
+/** 单个里程碑累计的实际番茄数 */
+function milestoneInvestCount(plan, milestone) {
+  const count = Number(investment.value?.[plan?.id]?.milestones?.[milestone?.id])
+  return Number.isFinite(count) && count > 0 ? count : 0
+}
+
 function statusClass(status) {
   if (status === '已完成') return 'done'
   if (status === '已放弃') return 'dropped'
@@ -116,17 +150,35 @@ function isCurrentToday(plan) {
   )
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadInvestment()
+})
 
 // 从其它页面切回计划页时重新读取，保证在别处修改后立即同步
 watch(
   () => props.active,
   (active) => {
-    if (active) load()
+    if (!active) return
+    load()
+    loadInvestment()
   }
 )
 
-defineExpose({ reload: load })
+// 新增 / 删除番茄后记录索引会变化，此时投入统计也需要刷新
+watch(
+  () => props.days,
+  () => {
+    if (props.active) loadInvestment()
+  }
+)
+
+defineExpose({
+  reload: () => {
+    load()
+    loadInvestment()
+  }
+})
 </script>
 
 <template>
@@ -262,9 +314,17 @@ defineExpose({ reload: load })
           {{ formatPlanRange(plan) }}
           <span class="meta-sep">·</span>
           里程碑 {{ progressOf(plan).done }}/{{ progressOf(plan).total }}
+          <template v-if="planInvestCount(plan)">
+            <span class="meta-sep">·</span>
+            已投入 {{ planInvestCount(plan) }} 个番茄
+          </template>
         </p>
 
-        <p v-if="plan.goal" class="lt-goal">{{ plan.goal }}</p>
+        <div v-if="plan.goal" class="lt-goal">
+          <p v-for="(paragraph, index) in goalParagraphs(plan.goal)" :key="index">
+            {{ paragraph }}
+          </p>
+        </div>
 
         <div class="lt-progress" aria-hidden="true">
           <span class="lt-progress-fill" :style="{ width: `${progressOf(plan).percent}%` }"></span>
@@ -285,6 +345,12 @@ defineExpose({ reload: load })
               />
               <span class="milestone-date-label">{{ formatMonthDayCn(milestone.date) }}</span>
               <span class="milestone-desc-label">{{ milestone.description }}</span>
+              <span
+                v-if="milestoneInvestCount(plan, milestone)"
+                class="milestone-invest-label"
+              >
+                已投入 {{ milestoneInvestCount(plan, milestone) }} 个番茄
+              </span>
             </label>
           </li>
         </ul>
@@ -620,12 +686,20 @@ defineExpose({ reload: load })
 }
 
 .lt-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   margin-top: 6px;
   font-size: 11.5px;
-  line-height: 1.65;
+  line-height: 1.75;
   color: #6c5f56;
-  white-space: pre-wrap;
+}
+
+.lt-goal p {
+  margin: 0;
+  overflow-wrap: anywhere;
   word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .lt-progress {
@@ -652,9 +726,15 @@ defineExpose({ reload: load })
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 8px;
-  padding-top: 7px;
+  margin: 8px 0 0;
+  padding: 7px 0 0;
   border-top: 1px dashed #f1e9e1;
+  /* 全局 reset 只清掉了 padding，默认圆点仍会露在卡片外 */
+  list-style: none;
+}
+
+.lt-milestones li {
+  list-style: none;
 }
 
 .lt-milestones li label {
@@ -681,6 +761,19 @@ defineExpose({ reload: load })
 .milestone-desc-label {
   min-width: 0;
   word-break: break-word;
+}
+
+.milestone-invest-label {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .lt-milestones li.done .milestone-desc-label {

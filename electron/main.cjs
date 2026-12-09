@@ -188,6 +188,84 @@ function registerAssetProtocol() {
   })
 }
 
+/* ---------------------- 长期计划实际投入统计 ---------------------- */
+
+/** "HH:mm" -> 分钟数；非法返回 null */
+function minutesOfTime(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value || ''))
+  if (!match) return null
+  return Number(match[1]) * 60 + Number(match[2])
+}
+
+/** 番茄开始的本地分钟数 */
+function minutesOfRecord(record) {
+  const date = new Date(record?.startedAt)
+  if (Number.isNaN(date.getTime())) return null
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+/**
+ * 汇总每日计划关联到长期计划 / 里程碑的实际番茄数。
+ * 归属规则与数据面板一致：番茄开始时间落在哪个关联时间段，就计入该段；
+ * 同一条番茄只计入一次，避免时间段重叠时重复统计。
+ */
+async function collectLongTermInvestment() {
+  const [plans, dateKeys] = await Promise.all([
+    longTermPlanStore.list(),
+    planStore.listDays()
+  ])
+  if (!plans.length || !dateKeys.length) return {}
+
+  const planIds = new Set(plans.map((plan) => plan.id))
+  const result = {}
+
+  for (const dateKey of dateKeys) {
+    const [planDay, recordDay] = await Promise.all([
+      planStore.getDay(dateKey),
+      store.getDay(dateKey)
+    ])
+
+    const linked = planDay.items
+      .map((item) => ({
+        item,
+        start: minutesOfTime(item.start),
+        end: minutesOfTime(item.end)
+      }))
+      .filter(
+        (entry) =>
+          entry.start !== null && entry.end !== null && planIds.has(entry.item.longTermPlanId)
+      )
+      .sort((a, b) => a.start - b.start)
+
+    if (!linked.length) continue
+
+    const claimed = new Set()
+    for (const entry of linked) {
+      let count = 0
+      for (const record of recordDay.records) {
+        if (claimed.has(record.id)) continue
+        const minute = minutesOfRecord(record)
+        if (minute === null || minute < entry.start || minute >= entry.end) continue
+        claimed.add(record.id)
+        count += 1
+      }
+      if (!count) continue
+
+      const planId = entry.item.longTermPlanId
+      if (!result[planId]) result[planId] = { total: 0, milestones: {} }
+      result[planId].total += count
+
+      const milestoneId = entry.item.longTermMilestoneId
+      if (milestoneId) {
+        result[planId].milestones[milestoneId] =
+          (result[planId].milestones[milestoneId] || 0) + count
+      }
+    }
+  }
+
+  return result
+}
+
 /** 注册渲染进程可调用的 IPC 接口 */
 function registerIpcHandlers() {
   /* ------------------------------ 窗口控制 ------------------------------ */
@@ -267,6 +345,7 @@ function registerIpcHandlers() {
     longTermPlanStore.save(payload || {})
   )
   ipcMain.handle('plans:remove-long-term', (_event, id) => longTermPlanStore.remove(id))
+  ipcMain.handle('plans:long-term-investment', () => collectLongTermInvestment())
 
   /* ------------------------------ 隐式 AI ------------------------------ */
   // 统一包一层：AI 错误以 { ok:false, error } 返回，避免渲染层出现 Electron 前缀或未捕获异常

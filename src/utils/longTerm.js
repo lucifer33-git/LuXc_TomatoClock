@@ -140,3 +140,68 @@ export function formatPlanRange(plan) {
   if (!plan?.startDate || !plan?.endDate) return ''
   return `${formatMonthDayCn(plan.startDate)} – ${formatMonthDayCn(plan.endDate)}`
 }
+
+/**
+ * 目标描述分段：先按换行、句子与分号拆开，过长的句子再按逗号切成多段。
+ * 只用于展示，不修改原始文本。
+ */
+export function formatGoalParagraphs(goal) {
+  const text = String(goal ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!text) return []
+
+  const paragraphs = []
+  const pushLongSentence = (sentence) => {
+    if (sentence.length <= 80) {
+      paragraphs.push(sentence)
+      return
+    }
+    // 长句按逗号 / 顿号切分，再按约 80 字合并成段
+    const chunks = sentence.match(/[^，,、]+[，,、]?/g) || [sentence]
+    let buffer = ''
+    for (const chunk of chunks) {
+      if (buffer && buffer.length + chunk.length > 80) {
+        paragraphs.push(buffer.trim())
+        buffer = ''
+      }
+      buffer += chunk
+      while (buffer.length > 120) {
+        paragraphs.push(buffer.slice(0, 120).trim())
+        buffer = buffer.slice(120)
+      }
+    }
+    if (buffer.trim()) paragraphs.push(buffer.trim())
+  }
+
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const sentences = line.match(/[^。；;！？!?]+[。；;！？!?]?/g) || [line]
+    for (const rawSentence of sentences) {
+      const sentence = rawSentence.trim()
+      if (sentence) pushLongSentence(sentence)
+    }
+  }
+  return paragraphs
+}
+
+/* ------------------------------ 每日计划关联 ------------------------------ */
+
+/** 「长期计划 + 里程碑」编码成单个下拉值；没有计划时返回空字符串 */
+export function encodeAssociation(planId, milestoneId) {
+  const plan = String(planId || '')
+  if (!plan) return ''
+  const milestone = String(milestoneId || '')
+  return milestone ? `${plan}::${milestone}` : plan
+}
+
+/** 下拉值解码为每日计划的两个可选字段 */
+export function decodeAssociation(value) {
+  const text = String(value || '')
+  if (!text) return { longTermPlanId: '', longTermMilestoneId: '' }
+  const index = text.indexOf('::')
+  if (index < 0) return { longTermPlanId: text, longTermMilestoneId: '' }
+  return {
+    longTermPlanId: text.slice(0, index),
+    longTermMilestoneId: text.slice(index + 2)
+  }
+}

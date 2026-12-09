@@ -123,6 +123,7 @@ function verdictClass(verdict) {
 
 /* ------------------------------ 长期计划进度 ------------------------------ */
 const longTermPlans = ref([])
+const longTermInvestment = ref({})
 
 async function loadLongTerm() {
   if (!props.active || !window.tomato?.plans?.listLongTerm) return
@@ -133,9 +134,25 @@ async function loadLongTerm() {
     // 长期计划读取失败不影响 records / plans 的统计
     longTermPlans.value = []
   }
+  try {
+    const data = window.tomato.plans.longTermInvestment
+      ? await window.tomato.plans.longTermInvestment()
+      : {}
+    longTermInvestment.value = data && typeof data === 'object' ? data : {}
+  } catch {
+    longTermInvestment.value = {}
+  }
 }
 
 const longTermStats = computed(() => longTermOverview(longTermPlans.value))
+
+/** 所有长期计划关联时间段累计的实际番茄数 */
+const longTermInvested = computed(() =>
+  Object.values(longTermInvestment.value).reduce(
+    (sum, entry) => sum + (Number(entry?.total) || 0),
+    0
+  )
+)
 
 /* ------------------------------ 数据加载 ------------------------------ */
 const rangeDates = computed(() =>
@@ -215,6 +232,7 @@ watch(
     if (props.active) {
       loadAll()
       loadAiSummary()
+      loadLongTerm()
     }
   }
 )
@@ -539,13 +557,13 @@ function showAxisLabel(index) {
             ></span>
           </div>
           <p class="kpi-sub">
-            {{
-              longTermStats.total
-                ? `里程碑完成 · ${longTermStats.activeCount} 个进行中`
-                : longTermStats.totalCount
-                  ? '长期计划还没有里程碑'
-                  : '还没有长期计划'
-            }}
+            <template v-if="longTermStats.total">
+              里程碑完成 · {{ longTermStats.activeCount }} 个进行中
+              <template v-if="longTermInvested"> · 已投入 {{ longTermInvested }} 个番茄</template>
+            </template>
+            <template v-else>
+              {{ longTermStats.totalCount ? '长期计划还没有里程碑' : '还没有长期计划' }}
+            </template>
           </p>
         </div>
       </div>

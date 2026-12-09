@@ -8,6 +8,7 @@
  * 2. 每天的计划相互独立，没有模板、不会自动重复；某天没有安排时文件不存在；
  * 3. 每个时间段包含开始 / 结束时间、可选标题，以及手动指定的预计番茄数；
  *    plannedPomodoros 为 null 表示按当前 25 / 30 分钟档位自动估算；
+ *    可选 longTermPlanId / longTermMilestoneId 表示该时间段关联的长期计划与里程碑；
  * 4. 写操作串行 + 临时文件重命名，避免快速连续编辑时互相覆盖。
  */
 
@@ -42,6 +43,12 @@ function sanitizePlannedPomodoros(value) {
   return Math.min(24, Math.max(1, number))
 }
 
+/** 关联长期计划 / 里程碑的可选 id；空值统一存空字符串，旧数据缺字段也能正常读取 */
+function sanitizeRefId(value) {
+  if (value === null || value === undefined) return ''
+  return String(value).trim().slice(0, 64)
+}
+
 /** 归一化单个时间段；时间非法或结束不晚于开始时返回 null（丢弃该段） */
 function normalizeItem(raw, index) {
   const source = raw && typeof raw === 'object' ? raw : {}
@@ -56,6 +63,8 @@ function normalizeItem(raw, index) {
       ? String(source.id).slice(0, 64)
       : `plan-${Date.now().toString(36)}-${index}-${crypto.randomUUID().slice(0, 8)}`
 
+  const longTermPlanId = sanitizeRefId(source.longTermPlanId)
+
   return {
     id,
     start,
@@ -64,7 +73,10 @@ function normalizeItem(raw, index) {
       .replace(/\r\n/g, '\n')
       .trim()
       .slice(0, MAX_TITLE_LENGTH),
-    plannedPomodoros: sanitizePlannedPomodoros(source.plannedPomodoros)
+    plannedPomodoros: sanitizePlannedPomodoros(source.plannedPomodoros),
+    longTermPlanId,
+    // 没有关联计划时，里程碑 id 也没有意义，一并清空
+    longTermMilestoneId: longTermPlanId ? sanitizeRefId(source.longTermMilestoneId) : ''
   }
 }
 
@@ -126,6 +138,22 @@ class PlanStore {
     const keys = Array.isArray(dateKeys) ? dateKeys.slice(0, MAX_DAYS_PER_QUERY) : []
     const validKeys = keys.filter((key) => typeof key === 'string' && DATE_KEY_PATTERN.test(key))
     return Promise.all(validKeys.map((key) => this.getDay(key)))
+  }
+
+  /** 列出所有存在每日计划文件的日期，供长期计划投入统计遍历 */
+  async listDays() {
+    let entries
+    try {
+      entries = await fs.readdir(this.plansDir, { withFileTypes: true })
+    } catch (error) {
+      if (error.code === 'ENOENT') return []
+      throw error
+    }
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name.replace(/\.json$/i, ''))
+      .filter((name) => DATE_KEY_PATTERN.test(name))
+      .sort()
   }
 
   /**

@@ -1,8 +1,8 @@
 {
   "name": "luxc-tomato-clock",
   "productName": "番茄钟",
-  "version": "0.2.1",
-  "description": "番茄钟 v0.2.1：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息、每日与长期计划、数据面板、AI 复盘与复习错题本。",
+  "version": "0.2.2",
+  "description": "番茄钟 v0.2.2：Electron + Vue 3 桌面应用，支持 25/30 分钟专注、15 分钟休息、每日与长期计划、数据面板、AI 复盘与复习错题本。",
   "license": "MIT",
   "author": "LuXc",
   "private": false,

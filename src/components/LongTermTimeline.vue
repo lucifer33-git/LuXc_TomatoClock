@@ -198,6 +198,8 @@ const activeCount = computed(
   flex: 0 0 auto;
   padding: 10px 24px 12px;
   border-bottom: 1px solid var(--line);
+  /* 今天徽标需要完整露出，不因容器裁切而只显示一部分 */
+  overflow: visible;
 }
 
 .lt-head {
@@ -279,7 +281,8 @@ const activeCount = computed(
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding-top: 3px;
+  /* 顶部预留一条窄带给「今天」徽标，避免压住计划条与里程碑 */
+  padding-top: 16px;
 }
 
 /* 横跨所有计划的今天竖线；左侧让出与标题列相同的宽度，内部按百分比定位 */
@@ -289,6 +292,7 @@ const activeCount = computed(
   bottom: 0;
   left: 148px;
   right: 0;
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -305,14 +309,15 @@ const activeCount = computed(
 
 .lt-today-tag {
   position: absolute;
-  top: -2px;
+  top: 1px;
   left: var(--today-percent);
-  padding: 1px 4px;
+  z-index: 3;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--accent);
   color: #fff;
   font-size: 8px;
-  line-height: 1.4;
+  line-height: 1.5;
   transform: translateX(-50%);
   white-space: nowrap;
 }

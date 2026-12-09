@@ -273,6 +273,7 @@ onBeforeUnmount(() => {
           v-show="activeView === 'plan'"
           :focus-minutes="focusMinutes"
           :today="today"
+          :days="days"
           :active="activeView === 'plan'"
           @open-settings="openSettings"
         />

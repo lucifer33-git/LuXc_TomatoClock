@@ -7,7 +7,7 @@
  * - 今天的时间段只做「已过 / 进行中 / 待开始」的轻量提示。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { formatFullDateCn, todayKey } from '../utils/date.js'
+import { formatFullDateCn, formatMonthDayCn, todayKey } from '../utils/date.js'
 import {
   formatMinutes,
   isAutoEstimate,
@@ -21,6 +21,8 @@ import { aiConfigLabel, aiSourceLabel, getAiStatus, unwrapAi } from '../utils/ai
 import {
   LONG_TERM_STATUSES,
   createMilestone,
+  decodeAssociation,
+  encodeAssociation,
   normalizeLongTermDraft,
   validateLongTermPlan
 } from '../utils/longTerm.js'
@@ -29,6 +31,8 @@ import LongTermPlanPanel from './LongTermPlanPanel.vue'
 const props = defineProps({
   focusMinutes: { type: Number, default: 25 },
   today: { type: String, default: todayKey() },
+  // 记录索引：新增番茄后让长期计划卡片刷新实际投入
+  days: { type: Array, default: () => [] },
   // 从设置页返回时重新读取 AI 状态，避免仍显示「未配置」
   active: { type: Boolean, default: false }
 })
@@ -62,6 +66,7 @@ function switchLayer(next) {
   if (!['daily', 'long-term'].includes(next) || layer.value === next) return
   layer.value = next
   if (next === 'long-term') nextTick(() => longTermPanel.value?.reload())
+  if (next === 'daily') loadLongTermPlans()
 }
 
 /* ------------------------------ AI 解析计划 ------------------------------ */
@@ -202,6 +207,7 @@ async function confirmAiDraft() {
     layer.value = 'long-term'
     await nextTick()
     await longTermPanel.value?.reload()
+    await loadLongTermPlans()
   } catch (error) {
     aiPreviewError.value = error?.message || '保存长期计划失败'
   } finally {
@@ -251,7 +257,9 @@ const initialStart = defaultStartMinutes()
 const form = ref({
   start: toTime(initialStart),
   end: toTime(initialStart + 30),
-  title: ''
+  title: '',
+  longTermPlanId: '',
+  longTermMilestoneId: ''
 })
 const formError = ref('')
 
@@ -267,7 +275,9 @@ function resetForm(nextStart) {
   form.value = {
     start: toTime(startMin),
     end: toTime(Math.min(23 * 60 + 59, startMin + 30)),
-    title: ''
+    title: '',
+    longTermPlanId: '',
+    longTermMilestoneId: ''
   }
 }
 
@@ -287,7 +297,9 @@ function submitAdd() {
     start: form.value.start,
     end: form.value.end,
     title: form.value.title.trim(),
-    plannedPomodoros: null
+    plannedPomodoros: null,
+    longTermPlanId: form.value.longTermPlanId,
+    longTermMilestoneId: form.value.longTermMilestoneId
   })
 
   // 连续添加时，下一段默认接在上一段后面；临近午夜则回到上午
@@ -297,13 +309,25 @@ function submitAdd() {
 
 /* ------------------------------ 行内编辑 ------------------------------ */
 const editingId = ref('')
-const editForm = ref({ start: '', end: '', title: '' })
+const editForm = ref({
+  start: '',
+  end: '',
+  title: '',
+  longTermPlanId: '',
+  longTermMilestoneId: ''
+})
 const editError = ref('')
 
 function startEdit(item) {
   editingId.value = item.id
   editError.value = ''
-  editForm.value = { start: item.start, end: item.end, title: item.title || '' }
+  editForm.value = {
+    start: item.start,
+    end: item.end,
+    title: item.title || '',
+    longTermPlanId: item.longTermPlanId || '',
+    longTermMilestoneId: item.longTermMilestoneId || ''
+  }
 }
 
 function cancelEdit() {
@@ -317,9 +341,71 @@ function saveEdit(item) {
   updateItem(item.id, {
     start: editForm.value.start,
     end: editForm.value.end,
-    title: editForm.value.title.trim()
+    title: editForm.value.title.trim(),
+    longTermPlanId: editForm.value.longTermPlanId,
+    longTermMilestoneId: editForm.value.longTermMilestoneId
   })
   editingId.value = ''
+}
+
+/* ------------------------------ 长期计划关联 ------------------------------ */
+const longTermPlans = ref([])
+
+async function loadLongTermPlans() {
+  if (!window.tomato?.plans?.listLongTerm) return
+  try {
+    const list = await window.tomato.plans.listLongTerm()
+    longTermPlans.value = Array.isArray(list) ? list : []
+  } catch {
+    longTermPlans.value = []
+  }
+}
+
+/** 只提供进行中的计划；正在关联的计划即使已完成也保留，避免下拉值突然消失 */
+const associationPlans = computed(() => {
+  const referenced = new Set(
+    [form.value.longTermPlanId, editForm.value.longTermPlanId].filter(Boolean)
+  )
+  return longTermPlans.value.filter(
+    (plan) => plan.status === '进行中' || referenced.has(plan.id)
+  )
+})
+
+/** 单个下拉编码「仅计划 / 计划 + 里程碑」，保持交互足够轻 */
+const formAssociation = computed({
+  get: () => encodeAssociation(form.value.longTermPlanId, form.value.longTermMilestoneId),
+  set: (value) => {
+    form.value = { ...form.value, ...decodeAssociation(value) }
+  }
+})
+
+const editAssociation = computed({
+  get: () => encodeAssociation(editForm.value.longTermPlanId, editForm.value.longTermMilestoneId),
+  set: (value) => {
+    editForm.value = { ...editForm.value, ...decodeAssociation(value) }
+  }
+})
+
+function clearFormAssociation() {
+  form.value = { ...form.value, longTermPlanId: '', longTermMilestoneId: '' }
+}
+
+function clearEditAssociation() {
+  editForm.value = { ...editForm.value, longTermPlanId: '', longTermMilestoneId: '' }
+}
+
+/** 阅读态展示关联文案；计划被删除时给出明确提示 */
+function associationInfo(item) {
+  if (!item?.longTermPlanId) return null
+  const plan = longTermPlans.value.find((entry) => entry.id === item.longTermPlanId)
+  if (!plan) return { text: '关联的长期计划已删除' }
+  const milestone = item.longTermMilestoneId
+    ? (plan.milestones || []).find((entry) => entry.id === item.longTermMilestoneId)
+    : null
+  const text = milestone
+    ? `${plan.title} · ${formatMonthDayCn(milestone.date)} ${milestone.description}`
+    : `${plan.title} · 计划整体`
+  return { text }
 }
 
 function onEstimateChange(item, event) {
@@ -357,6 +443,7 @@ watch(selectedDate, () => {
 onMounted(() => {
   selectDate(selectedDate.value)
   loadAiStatus()
+  loadLongTermPlans()
 })
 
 // 切回计划页时刷新 AI 状态：用户在设置页刚保存过配置也能立刻生效
@@ -365,6 +452,7 @@ watch(
   (active) => {
     if (!active) return
     loadAiStatus()
+    loadLongTermPlans()
     if (layer.value === 'long-term') longTermPanel.value?.reload()
   }
 )
@@ -610,6 +698,35 @@ watch(
           placeholder="事项标题（可留空）"
           @keydown.enter.prevent="submitAdd"
         />
+        <div class="assoc-field">
+          <select
+            v-model="formAssociation"
+            class="assoc-select"
+            aria-label="关联长期计划或里程碑"
+            :title="associationPlans.length ? '' : '还没有进行中的长期计划'"
+          >
+            <option value="">不关联长期计划</option>
+            <template v-for="plan in associationPlans" :key="plan.id">
+              <option :value="plan.id">{{ plan.title }}（仅计划）</option>
+              <option
+                v-for="milestone in plan.milestones"
+                :key="milestone.id"
+                :value="`${plan.id}::${milestone.id}`"
+              >
+                {{ plan.title }} · {{ formatMonthDayCn(milestone.date) }}
+                {{ milestone.description }}
+              </option>
+            </template>
+          </select>
+          <button
+            v-if="form.longTermPlanId"
+            type="button"
+            class="assoc-clear"
+            @click="clearFormAssociation"
+          >
+            清空
+          </button>
+        </div>
         <span class="add-estimate">预计 {{ formEstimate }} 个</span>
         <button type="submit" class="btn-add">添加时间段</button>
       </form>
@@ -646,6 +763,34 @@ watch(
                 placeholder="事项标题（可留空）"
                 @keydown.enter.prevent="saveEdit(item)"
               />
+              <div class="assoc-field">
+                <select
+                  v-model="editAssociation"
+                  class="assoc-select"
+                  aria-label="关联长期计划或里程碑"
+                >
+                  <option value="">不关联长期计划</option>
+                  <template v-for="plan in associationPlans" :key="plan.id">
+                    <option :value="plan.id">{{ plan.title }}（仅计划）</option>
+                    <option
+                      v-for="milestone in plan.milestones"
+                      :key="milestone.id"
+                      :value="`${plan.id}::${milestone.id}`"
+                    >
+                      {{ plan.title }} · {{ formatMonthDayCn(milestone.date) }}
+                      {{ milestone.description }}
+                    </option>
+                  </template>
+                </select>
+                <button
+                  v-if="editForm.longTermPlanId"
+                  type="button"
+                  class="assoc-clear"
+                  @click="clearEditAssociation"
+                >
+                  清空
+                </button>
+              </div>
               <button type="button" class="btn-text primary" @click="saveEdit(item)">保存</button>
               <button type="button" class="btn-text" @click="cancelEdit">取消</button>
             </div>
@@ -662,6 +807,13 @@ watch(
             <div class="row-main">
               <span class="row-title" :class="{ placeholder: !item.title }">
                 {{ item.title || '未命名时间段' }}
+              </span>
+              <span
+                v-if="associationInfo(item)"
+                class="link-chip"
+                :title="associationInfo(item).text"
+              >
+                {{ associationInfo(item).text }}
               </span>
               <span v-if="statusOf(item)" class="status-chip" :class="statusOf(item)">
                 {{ STATUS_LABEL[statusOf(item)] }}
@@ -716,6 +868,7 @@ watch(
         v-show="layer === 'long-term'"
         ref="longTermPanel"
         :today="today"
+        :days="days"
         :active="active && layer === 'long-term'"
       />
     </div>
@@ -1216,6 +1369,7 @@ watch(
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid #f0e7de;
@@ -1273,6 +1427,49 @@ watch(
 .title-input {
   flex: 1 1 160px;
   min-width: 120px;
+}
+
+/* 关联长期计划：一个下拉 + 清空，保持轻量 */
+.assoc-field {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.assoc-select {
+  min-width: 0;
+  max-width: 205px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  outline: none;
+  text-overflow: ellipsis;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.assoc-select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.assoc-clear {
+  flex: 0 0 auto;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 10px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.assoc-clear:hover {
+  background: #f2ece5;
+  color: var(--ink);
 }
 
 .add-estimate {
@@ -1396,6 +1593,21 @@ watch(
 
 .row-title.placeholder {
   color: #b3a69c;
+}
+
+.link-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .status-chip {
@@ -1523,6 +1735,7 @@ watch(
   width: 100%;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
 }
 

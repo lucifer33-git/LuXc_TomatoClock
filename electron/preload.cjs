@@ -54,7 +54,8 @@ contextBridge.exposeInMainWorld('tomato', {
     saveDay: (dateKey, items) => ipcRenderer.invoke('plans:save-day', dateKey, items),
     listLongTerm: () => ipcRenderer.invoke('plans:list-long-term'),
     saveLongTerm: (payload) => ipcRenderer.invoke('plans:save-long-term', payload),
-    removeLongTerm: (id) => ipcRenderer.invoke('plans:remove-long-term', id)
+    removeLongTerm: (id) => ipcRenderer.invoke('plans:remove-long-term', id),
+    longTermInvestment: () => ipcRenderer.invoke('plans:long-term-investment')
   },
 
   /** 自定义标题栏的窗口控制 */
